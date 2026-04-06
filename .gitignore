@@ -1,0 +1,16 @@
+node_modules/
+client/node_modules/
+server/node_modules/
+client/dist/
+coverage/
+*.log
+.DS_Store
+
+# Secrets and local env — never commit. Use .env.example + hPanel/hosting env UI.
+.env
+.env.*
+!**/.env.example
+server/.env
+client/.env
+server/local.env
+server/uploads/

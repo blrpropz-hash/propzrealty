@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+
+<meta charset="UTF-8" />
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+<title>Propz – Premium Real Estate in Bengaluru</title>
+
+<meta name="description" content="Discover premium apartments, villas, and plots from top developers across Bengaluru. Browse projects, request brochures, and book site visits.">
+
+<meta name="author" content="Propz" />
+
+<!-- Favicon -->
+<link rel="icon" type="image/x-icon" href="/favicon.ico" />
+
+<!-- Fonts -->
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+
+<!-- Google Recaptcha -->
+<script src="https://www.google.com/recaptcha/api.js?render=explicit" async defer></script>
+
+<!-- Open Graph -->
+<meta property="og:type" content="website" />
+<meta property="og:title" content="Propz – Premium Real Estate in Bengaluru">
+<meta property="og:description" content="Discover premium apartments, villas, and plots from top developers across Bengaluru. Browse projects, request brochures, and book site visits.">
+<meta property="og:image" content="https://propzrealty.com/propz-preview.jpg">
+<meta property="og:url" content="https://propzrealty.com">
+
+<!-- Twitter -->
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Propz – Premium Real Estate in Bengaluru">
+<meta name="twitter:description" content="Discover premium apartments, villas, and plots from top developers across Bengaluru.">
+<meta name="twitter:image" content="https://propzrealty.com/propz-preview.jpg">
+
+</head>
+
+<body>
+
+<script>
+
+document.addEventListener("contextmenu", function(e) {
+
+  e.preventDefault();
+
+  alert(
+  "© Propz Real Estate\n\nThis website and its content are protected by copyright.\nUnauthorized copying, inspection or reproduction is strictly prohibited."
+  );
+
+});
+
+
+document.addEventListener("keydown", function(e) {
+
+  if (
+    e.key === "F12" ||
+    (e.ctrlKey && e.shiftKey && e.key === "I") ||
+    (e.ctrlKey && e.shiftKey && e.key === "J") ||
+    (e.ctrlKey && e.key === "U")
+  ) {
+
+    e.preventDefault();
+
+    alert("Developer tools are disabled on this website.");
+
+  }
+
+});
+
+</script>
+
+<div id="root"></div>
+
+<script type="module" src="/src/main.tsx"></script>
+
+</body>
+
+</html>
