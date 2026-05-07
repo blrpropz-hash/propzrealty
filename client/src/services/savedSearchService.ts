@@ -1,8 +1,5 @@
-import axios from "axios";
-import { getAuthToken } from "@/services/authService";
-import { getApiBaseUrl } from "@/lib/apiBase";
-
-const API_BASE = getApiBaseUrl();
+import { isSiteUserLoggedIn } from "@/services/authService";
+import { apiClient } from "@/lib/apiClient";
 
 export const SAVED_SEARCH_STORAGE_KEY = "propz-saved-searches";
 export const GUEST_SAVED_SEARCH_STORAGE_KEY = "propz-saved-searches-guest";
@@ -34,7 +31,7 @@ export type SavedSearchItem = {
   createdAt?: string;
 };
 
-const api = axios.create({ baseURL: API_BASE });
+const api = apiClient;
 
 const dispatchChanged = () => {
   if (typeof window !== "undefined") {
@@ -131,11 +128,6 @@ const persistGuest = (items: SavedSearchItem[]) => {
   }
 };
 
-const authHeaders = () => {
-  const token = getAuthToken();
-  return token ? { Authorization: `Bearer ${token}` } : undefined;
-};
-
 export const getVisibleSavedSearches = () => normalizeSavedSearches(parseStored(SAVED_SEARCH_STORAGE_KEY));
 
 export const getGuestSavedSearches = () => {
@@ -145,22 +137,20 @@ export const getGuestSavedSearches = () => {
 };
 
 export const loadSavedSearches = async () => {
-  const token = getAuthToken();
-
-  if (!token) {
+  if (!isSiteUserLoggedIn()) {
     const guest = getGuestSavedSearches();
     persistVisible(guest, "guest");
     return guest;
   }
 
   try {
-    const res = await api.get("/api/auth/saved-searches", { headers: authHeaders() });
+    const res = await api.get("/auth/saved-searches");
     const remote = normalizeSavedSearches(Array.isArray(res.data?.savedSearches) ? res.data.savedSearches : []);
     const guest = getGuestSavedSearches();
     const merged = normalizeSavedSearches([...remote, ...guest]);
 
     if (!areSame(remote, merged)) {
-      await api.put("/api/auth/saved-searches", { savedSearches: merged }, { headers: authHeaders() });
+      await api.put("/auth/saved-searches", { savedSearches: merged });
     }
 
     persistGuest([]);
@@ -177,16 +167,15 @@ export const loadSavedSearches = async () => {
 
 export const replaceSavedSearches = async (items: SavedSearchItem[]) => {
   const normalized = normalizeSavedSearches(items);
-  const token = getAuthToken();
 
-  if (!token) {
+  if (!isSiteUserLoggedIn()) {
     persistGuest(normalized);
     persistVisible(normalized, "guest");
     return normalized;
   }
 
   try {
-    await api.put("/api/auth/saved-searches", { savedSearches: normalized }, { headers: authHeaders() });
+    await api.put("/auth/saved-searches", { savedSearches: normalized });
     persistGuest([]);
     persistVisible(normalized, "remote");
     return normalized;

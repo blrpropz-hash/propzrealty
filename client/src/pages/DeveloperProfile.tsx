@@ -1,22 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, Building2, MapPin } from "lucide-react";
-import Navbar from "@/components/Navbar";
 import { SiteFooter } from "@/components/layout/SiteFooter";
 import BottomNav from "@/components/BottomNav";
 import { Button } from "@/components/ui/button";
-import ProjectCard from "@/components/ProjectCard";
+import FeaturedListingCard from "@/components/FeaturedListingCard";
 import { getProjects } from "@/services/projectService";
 import type { Project } from "@/services/projectService";
 import { findDeveloperBySlug, getProjectsForSlug } from "@/lib/developerDirectory";
-import { getProjectUrl } from "@/lib/projectUrl";
 import { useShortlist } from "@/contexts/ShortlistContext";
+import { useCompare } from "@/contexts/CompareContext";
 import { applySeo } from "@/lib/seo";
 
 export default function DeveloperProfile() {
   const { slug } = useParams<{ slug: string }>();
-  const navigate = useNavigate();
   const { toggleShortlist, isShortlisted } = useShortlist();
+  const { addToCompare, removeFromCompare, isInCompare } = useCompare();
   const [loading, setLoading] = useState(true);
   const [projects, setProjects] = useState<Project[]>([]);
 
@@ -48,16 +47,15 @@ export default function DeveloperProfile() {
   useEffect(() => {
     if (!dev) return;
     applySeo({
-      title: `${dev.name} | Builders | Propz`,
-      description: `Explore ${dev.projectCount} project${dev.projectCount === 1 ? "" : "s"} by ${dev.name} on Propz.`,
-      path: `/developers/${dev.slug}`,
+      title: `${dev.name} | Builders | Propz Realty`,
+      description: `Explore ${dev.projectCount} project${dev.projectCount === 1 ? "" : "s"} by ${dev.name} on Propz Realty.`,
+      canonicalUrl: `https://propzrealty.in/developers/${dev.slug}`,
     });
   }, [dev]);
 
   if (!loading && slug && !dev) {
     return (
       <div className="min-h-screen bg-mesh font-body">
-        <Navbar />
         <main className="container mx-auto px-4 pb-28 pt-28 text-center md:pb-12">
           <div className="glass-panel mx-auto max-w-md rounded-2xl p-10">
             <h1 className="font-display text-2xl font-semibold">Builder not found</h1>
@@ -78,8 +76,6 @@ export default function DeveloperProfile() {
 
   return (
     <div className="min-h-screen bg-mesh font-body">
-      <Navbar />
-
       <main className="container mx-auto px-4 pb-28 pt-24 md:pb-12 md:pt-28">
         <Button
           variant="ghost"
@@ -131,7 +127,7 @@ export default function DeveloperProfile() {
                 Projects
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                Tap a card to open full details, pricing, and shortlist.
+                View details, shortlist, or add projects to compare — same as the home page.
               </p>
 
               {listed.length === 0 ? (
@@ -139,14 +135,18 @@ export default function DeveloperProfile() {
                   No projects are linked to this builder yet.
                 </div>
               ) : (
-                <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-                  {listed.map((p) => (
-                    <ProjectCard
+                <div className="mt-6 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+                  {listed.map((p, i) => (
+                    <FeaturedListingCard
                       key={p.id}
                       project={p}
-                      onView={(proj) => navigate(getProjectUrl(proj))}
-                      onShortlist={(proj) => void toggleShortlist(proj.id)}
+                      listIndex={i}
                       isShortlisted={isShortlisted(p.id)}
+                      onShortlist={(id) => void toggleShortlist(id)}
+                      isInCompare={isInCompare(p.id)}
+                      onToggleCompare={(proj) =>
+                        isInCompare(proj.id) ? removeFromCompare(proj.id) : addToCompare(proj)
+                      }
                     />
                   ))}
                 </div>

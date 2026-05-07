@@ -153,6 +153,15 @@
     color: rgb(255 255 255) !important;
   }
 
+  /**
+   * `.glass-panel` sets `overflow: hidden` for the glass sheen; combine with this
+   * when wide inner content (e.g. compare table) must scroll horizontally.
+   */
+  .glass-panel-allow-scroll-x {
+    overflow-x: auto !important;
+    overscroll-behavior-x: contain;
+  }
+
   .scene-3d {
     perspective: 1200px;
     perspective-origin: 50% 12%;

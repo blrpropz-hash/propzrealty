@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, Building2, MapPin, Search } from "lucide-react";
-import Navbar from "@/components/Navbar";
 import { SiteFooter } from "@/components/layout/SiteFooter";
 import BottomNav from "@/components/BottomNav";
 import { Input } from "@/components/ui/input";
@@ -17,9 +16,9 @@ export default function Developers() {
 
   useEffect(() => {
     applySeo({
-      title: "Builders & developers | Propz",
-      description: "Browse verified builders and explore their listed projects on Propz.",
-      path: "/developers",
+      title: "Builders & developers | Propz Realty",
+      description: "Browse verified builders and explore their listed projects on Propz Realty.",
+      canonicalUrl: "https://propzrealty.in/developers",
     });
   }, []);
 
@@ -70,8 +69,6 @@ export default function Developers() {
 
   return (
     <div className="min-h-screen bg-mesh font-body">
-      <Navbar />
-
       <main className="container mx-auto px-4 pb-28 pt-8 md:pb-12 md:pt-10">
         {/* Page header */}
         <div className="mb-10 rounded-2xl border border-border/50 bg-card p-6 md:p-8">

@@ -28,7 +28,7 @@ export default function ProjectDetailModal({
   if (costSheetAbs) docLines.push(`Cost sheet: ${costSheetAbs}`);
   const docBlock = docLines.length ? `\n\n${docLines.join("\n")}` : "";
   const whatsappMsg = encodeURIComponent(
-    `Hi Propz, I'm interested in ${project.name}.${docBlock}\n\nPlease share more details.`
+    `Hi Propz Realty, I'm interested in ${project.name}.${docBlock}\n\nPlease share more details.`
   );
   const whatsappUrl = `https://wa.me/91${phoneNumber}?text=${whatsappMsg}`;
 

@@ -1,13 +1,12 @@
 import React, { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
-import axios from "axios";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { cn } from "@/lib/utils";
 import AdminLayout from "@/components/admin/AdminLayout";
-import { getApiBaseUrl } from "@/lib/apiBase";
-import { getProjects, Project } from "@/services/projectService";
+import { apiClient } from "@/lib/apiClient";
+import { getAdminProjects, Project } from "@/services/projectService";
 import {
   Activity,
   Bot,
@@ -18,16 +17,8 @@ import {
   AlertCircle,
 } from "lucide-react";
 
-const api = axios.create({ baseURL: getApiBaseUrl() });
-
-api.interceptors.request.use((config) => {
-  const token = localStorage.getItem("token");
-  if (token) {
-    config.headers = config.headers || {};
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
-});
+const api = apiClient;
+const DASHBOARD_PROJECT_FETCH_LIMIT = 100;
 
 type AdminUser = {
   _id: string;
@@ -45,6 +36,8 @@ type ActivityApiItem = {
   metadata?: Record<string, unknown>;
   createdAt: string;
   userName?: string;
+  ipAddress?: string;
+  isAuthenticated?: boolean;
 };
 
 type DashboardActivity = {
@@ -53,6 +46,13 @@ type DashboardActivity = {
   message: string;
   createdBy?: string;
   createdAt: string;
+};
+
+type RealtimeSummary = {
+  activeWindowMinutes: number;
+  activeUsersNow: number;
+  activeGuestsNow: number;
+  activeVisitorsNow: number;
 };
 
 const formatActivityMessage = (item: ActivityApiItem) => {
@@ -188,6 +188,7 @@ const Dashboard: React.FC = () => {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [activities, setActivities] = useState<DashboardActivity[]>([]);
   const [rawActivities, setRawActivities] = useState<ActivityApiItem[]>([]);
+  const [realtimeSummary, setRealtimeSummary] = useState<RealtimeSummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -196,13 +197,13 @@ const Dashboard: React.FC = () => {
       try {
         setIsLoading(true);
         const [projectsResult, usersResult, activitiesResult] = await Promise.allSettled([
-          getProjects(),
-          api.get("/api/admin/users"),
-          api.get("/api/admin/activities", { params: { page: "1", limit: "60" } }),
+          getAdminProjects(1, DASHBOARD_PROJECT_FETCH_LIMIT),
+          api.get("/admin/users"),
+          api.get("/admin/activities", { params: { page: "1", limit: "60" } }),
         ]);
 
         if (projectsResult.status === "fulfilled") {
-          setProjects(projectsResult.value || []);
+          setProjects((projectsResult.value?.data || []) as Project[]);
         } else {
           console.error("Projects fetch failed:", projectsResult.reason);
           setError("Failed to load projects");
@@ -223,7 +224,7 @@ const Dashboard: React.FC = () => {
               id: item._id,
               entityLabel: item.entityName || (item.action === "filter.apply" ? "Project Filters" : "Event"),
               message: formatActivityMessage(item),
-              createdBy: item.userName || "System",
+              createdBy: `${item.userName || (item.isAuthenticated ? "User" : "Guest")}${item.ipAddress ? ` (${item.ipAddress})` : ""}`,
               createdAt: item.createdAt,
             })),
           );
@@ -239,6 +240,25 @@ const Dashboard: React.FC = () => {
     };
 
     fetchDashboardData();
+  }, []);
+
+  useEffect(() => {
+    const loadRealtimeSummary = async () => {
+      try {
+        const res = await api.get("/admin/realtime/summary");
+        const data = (res.data?.data || null) as RealtimeSummary | null;
+        setRealtimeSummary(data);
+      } catch {
+        setRealtimeSummary(null);
+      }
+    };
+
+    void loadRealtimeSummary();
+    const timer = window.setInterval(() => {
+      void loadRealtimeSummary();
+    }, 30000);
+
+    return () => window.clearInterval(timer);
   }, []);
 
   const chatbotActivities = rawActivities.filter((item) => String(item.action || "").startsWith("chatbot."));
@@ -277,9 +297,9 @@ const Dashboard: React.FC = () => {
       icon: Package,
     },
     {
-      label: "Team accounts",
-      value: users.length,
-      hint: "Users in the system",
+      label: "Live users now",
+      value: realtimeSummary?.activeVisitorsNow ?? 0,
+      hint: `Users + guests in last ${realtimeSummary?.activeWindowMinutes ?? 5} minutes`,
       icon: Users,
     },
     {

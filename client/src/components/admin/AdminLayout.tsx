@@ -11,7 +11,6 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
 
   React.useEffect(() => {
     const isLoggedIn = localStorage.getItem("adminLoggedIn");
-    const token = localStorage.getItem("token");
     const rawUser = localStorage.getItem("user");
     let user: { role?: string } | null = null;
 
@@ -23,7 +22,7 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
       }
     }
 
-    if (!isLoggedIn || !token || user?.role !== "admin") {
+    if (!isLoggedIn || user?.role !== "admin") {
       navigate("/admin/login", { replace: true });
     }
   }, [navigate]);

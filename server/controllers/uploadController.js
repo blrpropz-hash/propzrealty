@@ -1,6 +1,7 @@
-const fs = require('fs/promises');
-const path = require('path');
 const Upload = require('../models/Upload');
+const { isR2Configured, putObjectBuffer, deleteObjectKey } = require('../config/r2');
+const { buildStoredFilename } = require('../config/uploadMime');
+const { getPublicApiBaseUrl } = require('../lib/publicApiBaseUrl');
 
 const uploadFile = async (req, res, next) => {
   try {
@@ -12,10 +13,21 @@ const uploadFile = async (req, res, next) => {
       });
     }
 
-    const fileUrl = `${req.protocol}://${req.get('host')}/uploads/${req.file.filename}`;
+    if (!isR2Configured()) {
+      return next({
+        statusCode: 503,
+        message: 'Object storage is not configured',
+        errors: [],
+      });
+    }
+
+    const fileName = buildStoredFilename(req.file);
+    await putObjectBuffer(fileName, req.file.buffer, req.file.mimetype);
+
+    const fileUrl = `${getPublicApiBaseUrl(req)}/uploads/${fileName}`;
 
     const upload = await Upload.create({
-      fileName: req.file.filename,
+      fileName,
       fileUrl,
       type: req.file.mimetype,
       altText: req.body.altText || '',
@@ -54,12 +66,12 @@ const deleteUpload = async (req, res, next) => {
       });
     }
 
-    const filePath = path.join(__dirname, '..', 'uploads', upload.fileName);
-
-    try {
-      await fs.unlink(filePath);
-    } catch (_error) {
-      // ignore missing file
+    if (isR2Configured()) {
+      try {
+        await deleteObjectKey(upload.fileName);
+      } catch (_error) {
+        // ignore missing object
+      }
     }
 
     await upload.deleteOne();

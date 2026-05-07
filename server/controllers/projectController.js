@@ -1,5 +1,8 @@
 const mongoose = require('mongoose');
 const Project = require('../models/Project');
+const Developer = require('../models/Developer');
+const User = require('../models/User');
+const { appendProjectSheet } = require('../utils/googleSheets');
 
 const parsePagination = (query, { defaultLimit = 20, maxLimit = 100 } = {}) => {
   const page = Math.max(parseInt(query.page, 10) || 1, 1);
@@ -177,7 +180,7 @@ const getProjects = async (req, res, next) => {
   try {
     const filter = buildPublicProjectFilter(req.query);
     const projection =
-      'name title slug location builder developer area type status price priceRange pricePerSqft sizes units possession rera image images imageAlt gallery galleryAlts amenities brochureUrl costSheetUrl virtualTour latitude longitude developerId createdAt';
+      'name title slug location locationLink builder developer area type status price priceRange pricePerSqft sizes units possession rera image images imageAlt gallery galleryAlts amenities brochureUrl costSheetUrl virtualTour latitude longitude developerId createdAt';
 
     const hasPaginationParams = req.query.page !== undefined || req.query.limit !== undefined;
 
@@ -241,7 +244,9 @@ const getProjectById = async (req, res, next) => {
           ],
         },
       ],
-    }).populate('developerId', 'name phone email');
+    })
+      .select('-extractedRaw -approvalRemarks -reviewedByAdmin -__v')
+      .populate('developerId', 'name');
 
     if (!project) {
       return next({
@@ -305,6 +310,20 @@ const createProject = async (req, res, next) => {
     payload.images = toArray(payload.images);
     payload.galleryAlts = toArray(payload.galleryAlts);
     payload.seoKeywords = toArray(payload.seoKeywords);
+    if (payload.developerId !== undefined) {
+      const normalizedDeveloperId = String(payload.developerId || '').trim();
+      if (!normalizedDeveloperId) {
+        payload.developerId = null;
+      } else if (!mongoose.Types.ObjectId.isValid(normalizedDeveloperId)) {
+        return next({
+          statusCode: 400,
+          message: 'Validation failed',
+          errors: ['Assigned developer is invalid'],
+        });
+      } else {
+        payload.developerId = normalizedDeveloperId;
+      }
+    }
     payload.title = payload.title || payload.name;
     payload.price = payload.price || payload.priceRange;
     payload.approvalStatus = payload.approvalStatus || 'draft';
@@ -322,6 +341,11 @@ const createProject = async (req, res, next) => {
         throw err;
       }
     }
+
+    void appendProjectSheet(project.toObject ? project.toObject() : project).catch((err) => {
+      const message = err && err.message ? err.message : String(err);
+      console.error('[Google Sheets] Failed to append project row (admin create):', message);
+    });
 
     return res.status(201).json({
       message: 'Project created successfully',
@@ -344,7 +368,7 @@ const getAdminProjectById = async (req, res, next) => {
       ? { $or: [{ _id: id }, { slug: id }] }
       : { slug: id };
 
-    const project = await Project.findOne(query).populate('developerId', 'name phone email');
+    const project = await Project.findOne(query).lean();
 
     if (!project) {
       return next({
@@ -354,6 +378,7 @@ const getAdminProjectById = async (req, res, next) => {
       });
     }
 
+    await attachDeveloperProfiles(project);
     return res.status(200).json(project);
   } catch (error) {
     return next(error);
@@ -370,13 +395,14 @@ const getAdminProjects = async (req, res, next) => {
 
     const [data, totalItems] = await Promise.all([
       Project.find(filter)
-        .populate('developerId', 'name phone email')
         .sort({ createdAt: -1 })
         .skip(skip)
-        .limit(limit),
+        .limit(limit)
+        .lean(),
       Project.countDocuments(filter),
     ]);
 
+    await attachDeveloperProfiles(data);
     return res.status(200).json({
       data,
       page,
@@ -411,6 +437,21 @@ const updateProject = async (req, res, next) => {
 
     if (payload.seoKeywords !== undefined) {
       payload.seoKeywords = toArray(payload.seoKeywords);
+    }
+
+    if (payload.developerId !== undefined) {
+      const normalizedDeveloperId = String(payload.developerId || '').trim();
+      if (!normalizedDeveloperId) {
+        payload.developerId = null;
+      } else if (!mongoose.Types.ObjectId.isValid(normalizedDeveloperId)) {
+        return next({
+          statusCode: 400,
+          message: 'Validation failed',
+          errors: ['Assigned developer is invalid'],
+        });
+      } else {
+        payload.developerId = normalizedDeveloperId;
+      }
     }
 
     if (payload.images === undefined && (payload.image !== undefined || payload.gallery !== undefined)) {
@@ -472,6 +513,41 @@ const deleteProject = async (req, res, next) => {
 
 const sanitizeShort = (value, maxLen = 300) => String(value || '').trim().slice(0, maxLen);
 
+const attachDeveloperProfiles = async (projects) => {
+  const list = Array.isArray(projects) ? projects : [projects];
+  const ids = [...new Set(list.map((item) => String(item?.developerId || '')).filter(Boolean))];
+  if (!ids.length) return projects;
+
+  const [developers, users] = await Promise.all([
+    Developer.find({ _id: { $in: ids } }).select('_id name username').lean(),
+    User.find({ _id: { $in: ids } }).select('_id name phone email').lean(),
+  ]);
+  const profileMap = new Map();
+  developers.forEach((item) =>
+    profileMap.set(String(item._id), { _id: item._id, name: item.name, username: item.username })
+  );
+  users.forEach((item) => {
+    if (!profileMap.has(String(item._id))) {
+      profileMap.set(String(item._id), {
+        _id: item._id,
+        name: item.name,
+        phone: item.phone,
+        email: item.email,
+      });
+    }
+  });
+
+  list.forEach((item) => {
+    const id = String(item?.developerId || '');
+    if (id && profileMap.has(id)) {
+      // eslint-disable-next-line no-param-reassign
+      item.developerId = profileMap.get(id);
+    }
+  });
+
+  return projects;
+};
+
 /**
  * Admin: publish a project (approved + visible on site). Same outcome as developer workflow "approve".
  */
@@ -511,6 +587,102 @@ const publishProject = async (req, res, next) => {
   }
 };
 
+const rejectProject = async (req, res, next) => {
+  try {
+    const project = await Project.findById(req.params.id);
+
+    if (!project) {
+      return next({
+        statusCode: 404,
+        message: 'Project not found',
+        errors: [],
+      });
+    }
+
+    project.approvalStatus = 'rejected';
+    project.isPublished = false;
+    project.reviewedByAdmin = req.user._id;
+    project.reviewedAt = new Date();
+
+    if (req.body?.remarks !== undefined) {
+      project.approvalRemarks = sanitizeShort(req.body.remarks, 300);
+    }
+
+    await project.save();
+
+    return res.status(200).json({
+      message: 'Project rejected',
+      data: project,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const draftProject = async (req, res, next) => {
+  try {
+    const project = await Project.findById(req.params.id);
+
+    if (!project) {
+      return next({
+        statusCode: 404,
+        message: 'Project not found',
+        errors: [],
+      });
+    }
+
+    project.approvalStatus = 'draft';
+    project.isPublished = false;
+    project.reviewedByAdmin = req.user._id;
+    project.reviewedAt = new Date();
+
+    if (req.body?.remarks !== undefined) {
+      project.approvalRemarks = sanitizeShort(req.body.remarks, 300);
+    }
+
+    await project.save();
+
+    return res.status(200).json({
+      message: 'Project moved to draft',
+      data: project,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/** Hide from public site without changing approval workflow (stays approved/rejected/draft). */
+const unpublishProject = async (req, res, next) => {
+  try {
+    const project = await Project.findById(req.params.id);
+
+    if (!project) {
+      return next({
+        statusCode: 404,
+        message: 'Project not found',
+        errors: [],
+      });
+    }
+
+    project.isPublished = false;
+    project.reviewedByAdmin = req.user._id;
+    project.reviewedAt = new Date();
+
+    if (req.body?.remarks !== undefined) {
+      project.approvalRemarks = sanitizeShort(req.body.remarks, 300);
+    }
+
+    await project.save();
+
+    return res.status(200).json({
+      message: 'Project taken offline (unpublished)',
+      data: project,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
 module.exports = {
   getProjects,
   getProjectById,
@@ -520,4 +692,7 @@ module.exports = {
   updateProject,
   deleteProject,
   publishProject,
+  rejectProject,
+  draftProject,
+  unpublishProject,
 };

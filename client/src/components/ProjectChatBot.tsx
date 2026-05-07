@@ -487,7 +487,7 @@ export default function ProjectChatBot() {
         <div style={panelShell}>
           <div style={panelHeader}>
             <div>
-              <div style={panelTitle}>Propz Property Assistant</div>
+              <div style={panelTitle}>Propz Realty Assistant</div>
               <div style={panelSubtitle}>Live recommendations based on your budget and area.</div>
             </div>
             <button type="button" onClick={() => setOpen(false)} style={headerIconButton} aria-label="Close assistant">

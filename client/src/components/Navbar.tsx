@@ -5,7 +5,9 @@ import { cn } from "@/lib/utils";
 import { useCompare } from "@/contexts/CompareContext";
 import { useShortlist } from "@/contexts/ShortlistContext";
 import { clearAuthSession, getAuthChangeEventName, getStoredUser } from "@/services/authService";
-import PropzLogo from "@/assets/Propz Brick_Color Logo.png";
+import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { trackCta } from "@/lib/ctaTracker";
+import PropzLogo from "@/assets/propz-logo.png";
 
 const navLinks = [
   { label: "Home", path: "/", icon: Home },
@@ -13,7 +15,7 @@ const navLinks = [
   { label: "Compare", path: "/compare", icon: GitCompareArrows },
   { label: "Shortlist", path: "/shortlist", icon: Heart },
   { label: "About", path: "/about", icon: Info },
-  { label: "Why Propz", path: "/why-propz", icon: null },
+  { label: "Why Propz Realty", path: "/why-propz", icon: null },
   { label: "My Visits", path: "/my-visits", icon: MapPin },
   { label: "Builders", path: "/developers", icon: Building2 },
 ];
@@ -27,9 +29,16 @@ function isNavActive(pathname: string, linkPath: string) {
 export default function Navbar() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userName, setUserName] = useState("");
+  const [logoErrored, setLogoErrored] = useState(false);
   const location = useLocation();
   const { compareList } = useCompare();
   const { shortlistCount } = useShortlist();
+  const { settings } = useSiteSettings();
+  const logoSrc = !logoErrored && settings?.logoUrl ? settings.logoUrl : PropzLogo;
+
+  useEffect(() => {
+    setLogoErrored(false);
+  }, [settings?.logoUrl]);
 
   useEffect(() => {
     const syncUser = () => {
@@ -77,10 +86,15 @@ export default function Navbar() {
   };
 
   return (
-    <header className="sticky top-0 z-50 border-b border-white/45 bg-background/74 shadow-soft backdrop-blur-2xl depth-shell supports-[backdrop-filter]:bg-background/62">
+    <header className="sticky top-0 z-50 border-b border-white/45 bg-background/95 shadow-soft depth-shell">
       <div className="container flex h-14 items-center gap-2 md:h-16 md:gap-4">
         <Link to="/" className="flex shrink-0 items-center gap-2 transition-opacity hover:opacity-90">
-          <img src={PropzLogo} alt="Propz" className="h-9 md:h-10" />
+          <img
+            src={logoSrc}
+            alt={settings?.siteName || "Propz Realty"}
+            className="h-9 md:h-10"
+            onError={() => setLogoErrored(true)}
+          />
         </Link>
 
         <nav className="hidden min-w-0 flex-1 md:flex md:justify-center">
@@ -94,7 +108,7 @@ export default function Navbar() {
                   key={link.path}
                   to={link.path}
                   className={cn(
-                    "relative flex items-center gap-1.5 rounded-full px-3 py-2 text-sm font-medium transition-all duration-200 depth-shell",
+                    "relative flex items-center gap-1.5 rounded-full px-3 py-2 text-sm font-medium transition-colors duration-150 depth-shell",
                     active
                       ? "bg-background/95 text-foreground shadow-sm ring-1 ring-white/55"
                       : "text-muted-foreground hover:bg-white/70 hover:text-foreground"
@@ -122,6 +136,7 @@ export default function Navbar() {
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <a
             href="tel:8951615151"
+            onClick={() => trackCta({ ctaType: "call", project: "Navbar" })}
             className="hidden items-center gap-1.5 rounded-full border border-white/50 bg-white/45 px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:border-primary/45 hover:text-primary lg:inline-flex"
           >
             <Phone className="h-3.5 w-3.5" />
@@ -206,6 +221,7 @@ export default function Navbar() {
 
             <a
               href="tel:8951615151"
+              onClick={() => trackCta({ ctaType: "call", project: "Navbar Mobile" })}
               className="flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold text-foreground transition-colors hover:bg-muted"
             >
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/12">

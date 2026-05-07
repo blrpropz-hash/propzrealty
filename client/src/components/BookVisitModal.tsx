@@ -1,13 +1,16 @@
-import { useState, useEffect } from "react";
-import { X, Calendar, Clock, User, Phone, CheckCircle, Loader2 } from "lucide-react";
-import axios from "axios";
+import { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
+import { X, Calendar, Clock, User, Phone, Loader2, RotateCcw } from "lucide-react";
+
+const RESEND_COOLDOWN_SECONDS = 30;
 import { useLocation, useNavigate } from "react-router-dom";
-import { getAuthChangeEventName, getAuthToken, getStoredUser } from "@/services/authService";
+import { getAuthChangeEventName, getStoredUser, isSiteUserLoggedIn } from "@/services/authService";
 import { submitLead } from "@/services/leadService";
 import { createPublicLead } from "@/services/publicLeadService";
 import { isOtpBypassEnabled } from "@/lib/featureFlags";
-import { getApiBaseUrl } from "@/lib/apiBase";
+import { apiClient } from "@/lib/apiClient";
 import { requestOtp, verifyOtp } from "@/services/otpService";
+import { markSiteVisitBookingComplete, SITE_VISIT_THANK_YOU_PATH } from "@/lib/siteVisitThankYou";
 
 interface BookVisitModalProps {
   projectName: string;
@@ -16,7 +19,7 @@ interface BookVisitModalProps {
   onClose: () => void;
 }
 
-type Step = "form" | "otp" | "success";
+type Step = "form" | "otp";
 
 export default function BookVisitModal({ projectName, projectId, projectLocation, onClose }: BookVisitModalProps) {
   const navigate = useNavigate();
@@ -27,10 +30,33 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
   const [otp, setOtp] = useState("");
-  const [token, setToken] = useState(getAuthToken());
+  const [hasCustomerAuth, setHasCustomerAuth] = useState(() => isSiteUserLoggedIn());
   const [otpSessionId, setOtpSessionId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
+  const [resendCountdown, setResendCountdown] = useState(0);
+  const resendTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const redirectToThankYou = () => {
+    markSiteVisitBookingComplete();
+    onClose();
+    navigate(SITE_VISIT_THANK_YOU_PATH, { state: { projectName: projectName.trim() } });
+  };
+
+  const startResendCountdown = () => {
+    setResendCountdown(RESEND_COOLDOWN_SECONDS);
+    if (resendTimerRef.current) clearInterval(resendTimerRef.current);
+    resendTimerRef.current = setInterval(() => {
+      setResendCountdown((prev) => {
+        if (prev <= 1) { clearInterval(resendTimerRef.current!); return 0; }
+        return prev - 1;
+      });
+    }, 1000);
+  };
+
+  useEffect(() => {
+    return () => { if (resendTimerRef.current) clearInterval(resendTimerRef.current); };
+  }, []);
 
   const getErrorMessage = (error: unknown, fallback: string) => {
     if (typeof error === "object" && error !== null && "response" in error) {
@@ -47,11 +73,10 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
 
   useEffect(() => {
     const syncAuth = () => {
-      const authToken = getAuthToken();
+      const isEligibleUser = isSiteUserLoggedIn();
       const user = getStoredUser();
-      const isEligibleUser = Boolean(authToken && user && user.role !== "admin");
 
-      setToken(isEligibleUser ? authToken : null);
+      setHasCustomerAuth(isEligibleUser);
 
       if (isEligibleUser && user?.name) {
         setName((currentValue) => currentValue || user.name);
@@ -100,31 +125,42 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
   const todayDate = new Date().toISOString().split("T")[0];
 
   const ensureOtp = async () => {
-    if (token) return;
-    const { sessionId, devOtp } = await requestOtp(phone);
+    if (hasCustomerAuth) return;
+    const { sessionId } = await requestOtp(phone);
     setOtpSessionId(sessionId);
+    setOtp("");
     setStep("otp");
-    if (devOtp) {
-      // Convenience for dummy OTP mode (until Twilio is added)
-      setOtp(devOtp);
+    startResendCountdown();
+  };
+
+  const handleResendOtp = async () => {
+    setLoading(true);
+    setErrors({});
+    try {
+      const { sessionId } = await requestOtp(phone);
+      setOtpSessionId(sessionId);
+      setOtp("");
+      startResendCountdown();
+    } catch (err) {
+      setErrors({ otp: err instanceof Error ? err.message : "Failed to resend OTP." });
+    } finally {
+      setLoading(false);
     }
   };
 
   const verifyAndLogin = async () => {
     if (!otpSessionId) {
-      setErrors({ otp: "Please request OTP again." });
-      throw new Error("OTP session missing");
+      throw new Error("OTP session expired. Please request a new code.");
     }
-    const result = await verifyOtp(otpSessionId, otp, name);
-    if (result.token) {
-      setToken(result.token);
-      return result.token as string;
+    // verifyOtp now throws friendly messages for all Firebase/server errors
+    await verifyOtp(otpSessionId, otp, name);
+    if (!isSiteUserLoggedIn()) {
+      throw new Error("Authentication failed. Please try again.");
     }
-
-    throw new Error("Authentication failed");
+    setHasCustomerAuth(true);
   };
 
-  const submitVisitOrLead = async (authToken?: string | null) => {
+  const submitVisitOrLead = async () => {
     if (!projectId) {
       await submitLead({
         name,
@@ -136,15 +172,11 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
       return;
     }
 
-    if (!authToken) {
+    if (!isSiteUserLoggedIn()) {
       throw new Error("Authentication required for booking");
     }
 
-    await axios.post(
-      `${getApiBaseUrl()}/api/site-visits`,
-      { projectId, projectName, location: projectLocation, date, time },
-      { headers: { Authorization: `Bearer ${authToken}` } }
-    );
+    await apiClient.post("/site-visits", { projectId, projectName, location: projectLocation, date, time });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -155,11 +187,9 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
     setErrors({});
 
     try {
-      const authToken = getAuthToken();
-      const storedUser = getStoredUser();
-      const validUserToken = authToken && storedUser?.role !== "admin" ? authToken : null;
+      const validLoggedInCustomer = isSiteUserLoggedIn();
 
-      if (!validUserToken && isOtpBypassEnabled()) {
+      if (!validLoggedInCustomer && isOtpBypassEnabled()) {
         if (!projectId) {
           await submitLead({
             name,
@@ -183,17 +213,17 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
               .join("\n"),
           });
         }
-        setStep("success");
+        redirectToThankYou();
         return;
       }
 
-      if (!validUserToken) {
+      if (!validLoggedInCustomer) {
         await ensureOtp();
         return;
       }
 
-      await submitVisitOrLead(validUserToken);
-      setStep("success");
+      await submitVisitOrLead();
+      redirectToThankYou();
     } catch (error: unknown) {
       console.error("Submit Error:", error);
       setErrors({ form: getErrorMessage(error, "Failed to submit. Please try again.") });
@@ -202,7 +232,7 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
     }
   };
 
-  return (
+  const modalContent = (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-foreground/60 backdrop-blur-sm" onClick={onClose} />
       <div className="relative bg-card rounded-2xl shadow-hero w-full max-w-md overflow-hidden animate-fade-in">
@@ -217,7 +247,7 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
         </div>
 
         <div className="p-5">
-          {!token && step === "form" && projectId && (
+          {!hasCustomerAuth && step === "form" && projectId && (
             <div className="mb-4 rounded-xl border border-primary/15 bg-primary/5 p-4">
               <h4 className="font-semibold text-foreground">Login required for site visit booking</h4>
               <p className="mt-1 text-sm text-muted-foreground">Use the user login page or continue with OTP when you submit this form.</p>
@@ -308,12 +338,30 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
                   <label className="flex items-center gap-2 text-sm font-medium text-foreground font-body mb-1.5">
                     <Clock className="h-4 w-4 text-primary" /> Time
                   </label>
-                  <input
-                    type="time"
+                  <select
                     value={time}
                     onChange={(e) => setTime(e.target.value)}
                     className="w-full px-4 py-3 rounded-xl border bg-background text-foreground text-sm"
-                  />
+                  >
+                    <option value="">Select time</option>
+                    <option value="10:00">10:00 AM</option>
+                    <option value="10:30">10:30 AM</option>
+                    <option value="11:00">11:00 AM</option>
+                    <option value="11:30">11:30 AM</option>
+                    <option value="12:00">12:00 PM</option>
+                    <option value="12:30">12:30 PM</option>
+                    <option value="13:00">1:00 PM</option>
+                    <option value="13:30">1:30 PM</option>
+                    <option value="14:00">2:00 PM</option>
+                    <option value="14:30">2:30 PM</option>
+                    <option value="15:00">3:00 PM</option>
+                    <option value="15:30">3:30 PM</option>
+                    <option value="16:00">4:00 PM</option>
+                    <option value="16:30">4:30 PM</option>
+                    <option value="17:00">5:00 PM</option>
+                    <option value="17:30">5:30 PM</option>
+                    <option value="18:00">6:00 PM</option>
+                  </select>
                   {errors.time && <p className="text-xs text-destructive mt-1">{errors.time}</p>}
                 </div>
               </div>
@@ -324,7 +372,7 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
               >
                 {loading ? (
                   <Loader2 className="h-4 w-4 animate-spin mx-auto" />
-                ) : token ? (
+                ) : hasCustomerAuth ? (
                   projectId ? (
                     "Book Visit"
                   ) : (
@@ -371,13 +419,24 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
                 onClick={async () => {
                   setLoading(true);
                   setErrors({});
+
+                  // Step 1: verify OTP
                   try {
-                    const verifiedToken = await verifyAndLogin();
-                    await submitVisitOrLead(verifiedToken);
-                    setStep("success");
-                  } catch (e) {
-                    console.error(e);
-                    setErrors({ otp: getErrorMessage(e, "Invalid OTP. Please try again.") });
+                    await verifyAndLogin();
+                  } catch (otpErr) {
+                    console.error("OTP verify:", otpErr);
+                    setErrors({ otp: otpErr instanceof Error ? otpErr.message : "Verification failed. Please try again." });
+                    setLoading(false);
+                    return;
+                  }
+
+                  // Step 2: submit booking / lead
+                  try {
+                    await submitVisitOrLead();
+                    redirectToThankYou();
+                  } catch (bookingErr) {
+                    console.error("Booking submit:", bookingErr);
+                    setErrors({ otp: getErrorMessage(bookingErr, "Booking failed. Please try again.") });
                   } finally {
                     setLoading(false);
                   }
@@ -387,24 +446,40 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
               >
                 {loading ? <Loader2 className="h-4 w-4 animate-spin mx-auto" /> : "Verify & Continue"}
               </button>
+
+              <div className="flex items-center justify-between text-xs text-muted-foreground mt-2">
+                <button
+                  type="button"
+                  onClick={() => setStep("form")}
+                  className="underline underline-offset-2 hover:text-foreground"
+                >
+                  Change number
+                </button>
+                {resendCountdown > 0 ? (
+                  <span>Resend in {resendCountdown}s</span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={handleResendOtp}
+                    className="inline-flex items-center gap-1 underline underline-offset-2 hover:text-foreground disabled:opacity-50"
+                  >
+                    <RotateCcw className="h-3 w-3" /> Resend OTP
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
-          {step === "success" && (
-            <div className="text-center py-6">
-              <CheckCircle className="h-16 w-16 text-primary mx-auto mb-4" />
-              <h4 className="font-display text-xl font-bold text-foreground">Visit Booked!</h4>
-              <p className="text-sm text-muted-foreground mt-2">
-                We'll contact you shortly to confirm your visit.
-              </p>
-              <button onClick={onClose} className="mt-6 px-8 py-3 rounded-xl bg-primary text-primary-foreground font-semibold text-sm">
-                Done
-              </button>
-            </div>
-          )}
         </div>
       </div>
     </div>
   );
+
+  if (typeof document === "undefined") {
+    return null;
+  }
+
+  return createPortal(modalContent, document.body);
 }
 

@@ -1,17 +1,33 @@
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
-import Navbar from "@/components/Navbar";
 import BottomNav from "@/components/BottomNav";
 import { AppPageShell } from "@/components/layout/AppPageShell";
 import { SiteFooter } from "@/components/layout/SiteFooter";
 import SiteVisitsMap from "@/components/SiteVisitsMap";
-import { getAuthChangeEventName, getAuthToken } from "@/services/authService";
+import { getAuthChangeEventName, isSiteUserLoggedIn } from "@/services/authService";
+import { applySeo } from "@/lib/seo";
 
 export default function MyVisits() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
 
   useEffect(() => {
-    const syncAuth = () => setIsLoggedIn(Boolean(getAuthToken()));
+    applySeo({
+      title: "My Site Visits | Propz Realty",
+      description: "Track your scheduled and completed site visits in one place.",
+      canonicalUrl: "https://propzrealty.in/my-visits",
+    });
+
+    let robots = document.head.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
+    if (!robots) {
+      robots = document.createElement("meta");
+      robots.name = "robots";
+      document.head.appendChild(robots);
+    }
+    robots.content = "noindex, nofollow";
+  }, []);
+
+  useEffect(() => {
+    const syncAuth = () => setIsLoggedIn(isSiteUserLoggedIn());
 
     syncAuth();
     window.addEventListener("storage", syncAuth);
@@ -26,7 +42,6 @@ export default function MyVisits() {
   if (!isLoggedIn) {
     return (
       <AppPageShell className="pt-16">
-        <Navbar />
         <main className="container py-20 text-center">
           <div className="glass-panel mx-auto max-w-lg px-8 py-10 animate-scale-in">
             <h1 className="mb-4 font-display text-2xl font-bold text-foreground">My Site Visits</h1>
@@ -56,7 +71,6 @@ export default function MyVisits() {
 
   return (
     <AppPageShell className="flex flex-col">
-      <Navbar />
       <main className="container flex-1 py-8 pb-28 md:py-12 md:pb-12">
         <SiteVisitsMap />
       </main>

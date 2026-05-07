@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 
 const userSchema = new mongoose.Schema(
   {
@@ -8,15 +9,26 @@ const userSchema = new mongoose.Schema(
       required: [true, 'Name is required'],
       trim: true,
     },
+    /** Unique login handle (lowercase a-z, 0-9, underscore). Optional for legacy OTP-only users. */
+    username: {
+      type: String,
+      unique: true,
+      sparse: true,
+      lowercase: true,
+      trim: true,
+      match: [/^[a-z0-9_]{3,32}$/, 'Invalid username'],
+    },
     phone: {
       type: String,
       required: [true, 'Phone is required'],
       trim: true,
     },
+    /** Real inbox optional; phone-only users get a synthetic placeholder for uniqueness. */
     email: {
       type: String,
-      required: [true, 'Email is required'],
+      required: false,
       unique: true,
+      sparse: true,
       lowercase: true,
       trim: true,
     },
@@ -30,6 +42,43 @@ const userSchema = new mongoose.Schema(
       type: String,
       enum: ['user', 'admin', 'agent', 'developer'],
       default: 'user',
+    },
+    failedLoginAttempts: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    lockUntil: {
+      type: Date,
+      default: null,
+    },
+    lastLoginAt: {
+      type: Date,
+      default: null,
+    },
+    adminMfaEnabled: {
+      type: Boolean,
+      default: false,
+    },
+    adminMfaSecret: {
+      type: String,
+      default: '',
+      select: false,
+    },
+    adminMfaTempSecret: {
+      type: String,
+      default: '',
+      select: false,
+    },
+    adminMfaTempExpiresAt: {
+      type: Date,
+      default: null,
+      select: false,
+    },
+    adminMfaBackupCodes: {
+      type: [String],
+      default: [],
+      select: false,
     },
     shortlist: {
       type: [String],
@@ -111,6 +160,52 @@ userSchema.pre('save', async function hashPassword() {
 
 userSchema.methods.comparePassword = function comparePassword(password) {
   return bcrypt.compare(password, this.password);
+};
+
+userSchema.methods.isLoginLocked = function isLoginLocked() {
+  return Boolean(this.lockUntil && this.lockUntil.getTime() > Date.now());
+};
+
+userSchema.methods.registerFailedLoginAttempt = async function registerFailedLoginAttempt() {
+  const MAX_ATTEMPTS = 5;
+  const LOCK_MS = 15 * 60 * 1000;
+
+  this.failedLoginAttempts = (Number(this.failedLoginAttempts) || 0) + 1;
+  if (this.failedLoginAttempts >= MAX_ATTEMPTS) {
+    this.lockUntil = new Date(Date.now() + LOCK_MS);
+    this.failedLoginAttempts = 0;
+  }
+  await this.save();
+};
+
+userSchema.methods.clearLoginLockState = async function clearLoginLockState() {
+  this.failedLoginAttempts = 0;
+  this.lockUntil = null;
+  this.lastLoginAt = new Date();
+  await this.save();
+};
+
+userSchema.methods.isAdminMfaTempValid = function isAdminMfaTempValid() {
+  if (!this.adminMfaTempSecret || !this.adminMfaTempExpiresAt) return false;
+  return this.adminMfaTempExpiresAt.getTime() > Date.now();
+};
+
+userSchema.methods.setAdminBackupCodes = function setAdminBackupCodes(codes = []) {
+  const hashed = codes
+    .map((code) => String(code || '').trim())
+    .filter(Boolean)
+    .map((code) => crypto.createHash('sha256').update(code).digest('hex'));
+  this.adminMfaBackupCodes = [...new Set(hashed)];
+};
+
+userSchema.methods.consumeAdminBackupCode = function consumeAdminBackupCode(code) {
+  const normalized = String(code || '').trim();
+  if (!normalized) return false;
+  const hash = crypto.createHash('sha256').update(normalized).digest('hex');
+  const index = (this.adminMfaBackupCodes || []).indexOf(hash);
+  if (index === -1) return false;
+  this.adminMfaBackupCodes.splice(index, 1);
+  return true;
 };
 
 module.exports = mongoose.model('User', userSchema);

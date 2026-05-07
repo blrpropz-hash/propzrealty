@@ -23,6 +23,11 @@ const projectSchema = new mongoose.Schema(
       required: [true, 'Location is required'],
       trim: true,
     },
+    locationLink: {
+      type: String,
+      default: '',
+      trim: true,
+    },
     builder: {
       type: String,
       required: [true, 'Builder is required'],
@@ -126,6 +131,11 @@ const projectSchema = new mongoose.Schema(
     seoKeywords: {
       type: [String],
       default: [],
+    },
+    favicon: {
+      type: String,
+      default: '',
+      trim: true,
     },
     unitConfigs: {
       type: [

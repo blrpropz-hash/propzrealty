@@ -1,4 +1,5 @@
 const UserActivity = require('../models/UserActivity');
+const ActiveSession = require('../models/ActiveSession');
 
 const parsePagination = (query) => {
   const page = Math.max(parseInt(query.page, 10) || 1, 1);
@@ -17,9 +18,6 @@ const buildFilter = (query, overrides = {}) => {
   if (!resolvedAction) {
     filter.action = {
       $nin: [
-        'auth.login',
-        'auth.register',
-        'auth.logout',
         'shortlist.update',
         'saved-search.update',
         'test.action',
@@ -45,6 +43,7 @@ const buildFilter = (query, overrides = {}) => {
       { details: { $regex: resolvedSearch, $options: 'i' } },
       { entityName: { $regex: resolvedSearch, $options: 'i' } },
       { action: { $regex: resolvedSearch, $options: 'i' } },
+        { ipAddress: { $regex: resolvedSearch, $options: 'i' } },
     ];
   }
 
@@ -101,7 +100,56 @@ const getUserActivities = async (req, res, next) => {
   }
 };
 
+const getRealtimeSummary = async (_req, res, next) => {
+  try {
+    const activeSince = new Date(Date.now() - 5 * 60 * 1000);
+
+    const [activeUsersNow, activeGuestsNow, topActiveUsers] = await Promise.all([
+      ActiveSession.countDocuments({
+        role: 'user',
+        lastSeenAt: { $gte: activeSince },
+      }),
+      ActiveSession.countDocuments({
+        role: 'guest',
+        lastSeenAt: { $gte: activeSince },
+      }),
+      ActiveSession.aggregate([
+        {
+          $match: {
+            role: 'user',
+            user: { $ne: null },
+            lastSeenAt: { $gte: activeSince },
+          },
+        },
+        { $sort: { lastSeenAt: -1 } },
+        {
+          $group: {
+            _id: '$user',
+            userName: { $first: '$userName' },
+            currentPath: { $first: '$currentPath' },
+            lastSeenAt: { $first: '$lastSeenAt' },
+          },
+        },
+        { $limit: 50 },
+      ]),
+    ]);
+
+    return res.status(200).json({
+      data: {
+        activeWindowMinutes: 5,
+        activeUsersNow,
+        activeGuestsNow,
+        activeVisitorsNow: activeUsersNow + activeGuestsNow,
+        topActiveUsers,
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
 module.exports = {
   getActivities,
   getUserActivities,
+  getRealtimeSummary,
 };

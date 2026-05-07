@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const SOURCE_ENUM = [
   'Chatbot',
   'Site Visit',
+  'shortlist_booking',
   'Form',
   'WhatsApp',
   'Phone Call',
@@ -68,6 +69,25 @@ const leadSchema = new mongoose.Schema(
       type: String,
       enum: SOURCE_ENUM,
       default: 'Website',
+    },
+    userId: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    selectedProjects: {
+      type: [String],
+      default: [],
+    },
+    preferredVisitDate: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    preferredVisitTime: {
+      type: String,
+      default: '',
+      trim: true,
     },
     status: {
       type: String,

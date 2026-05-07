@@ -1,17 +1,12 @@
-import axios from "axios";
-import { getAuthToken } from "@/services/authService";
-import { getApiBaseUrl } from "@/lib/apiBase";
-
-const API_BASE = getApiBaseUrl();
+import { isSiteUserLoggedIn } from "@/services/authService";
+import { apiClient } from "@/lib/apiClient";
 
 export const SHORTLIST_STORAGE_KEY = "propz-shortlist";
 export const GUEST_SHORTLIST_STORAGE_KEY = "propz-shortlist-guest";
 export const SHORTLIST_SOURCE_STORAGE_KEY = "propz-shortlist-source";
 export const SHORTLIST_CHANGE_EVENT = "shortlist-updated";
 
-const api = axios.create({
-  baseURL: API_BASE,
-});
+const api = apiClient;
 
 const dispatchShortlistChanged = () => {
   if (typeof window !== "undefined") {
@@ -72,11 +67,6 @@ const persistGuestShortlist = (ids: string[]) => {
   }
 };
 
-const createHeaders = () => {
-  const token = getAuthToken();
-  return token ? { Authorization: `Bearer ${token}` } : undefined;
-};
-
 export const getVisibleShortlistIds = () => parseStoredIds(SHORTLIST_STORAGE_KEY);
 
 export const getGuestShortlistIds = () => {
@@ -89,28 +79,20 @@ export const getGuestShortlistIds = () => {
 };
 
 export const loadShortlistIds = async () => {
-  const token = getAuthToken();
-
-  if (!token) {
+  if (!isSiteUserLoggedIn()) {
     const guestIds = getGuestShortlistIds();
     persistVisibleShortlist(guestIds, "guest");
     return guestIds;
   }
 
   try {
-    const response = await api.get("/api/auth/shortlist", {
-      headers: createHeaders(),
-    });
+    const response = await api.get("/auth/shortlist");
     const remoteIds = Array.isArray(response.data?.shortlist) ? response.data.shortlist : [];
     const guestIds = getGuestShortlistIds();
     const mergedIds = [...new Set([...remoteIds, ...guestIds])];
 
     if (!areSameIds(remoteIds, mergedIds)) {
-      await api.put(
-        "/api/auth/shortlist",
-        { shortlist: mergedIds },
-        { headers: createHeaders() },
-      );
+      await api.put("/auth/shortlist", { shortlist: mergedIds });
     }
 
     persistGuestShortlist([]);
@@ -127,20 +109,15 @@ export const loadShortlistIds = async () => {
 
 export const replaceShortlistIds = async (ids: string[]) => {
   const normalizedIds = [...new Set(ids.map((item) => String(item || "").trim()).filter(Boolean))];
-  const token = getAuthToken();
 
-  if (!token) {
+  if (!isSiteUserLoggedIn()) {
     persistGuestShortlist(normalizedIds);
     persistVisibleShortlist(normalizedIds, "guest");
     return normalizedIds;
   }
 
   try {
-    await api.put(
-      "/api/auth/shortlist",
-      { shortlist: normalizedIds },
-      { headers: createHeaders() },
-    );
+    await api.put("/auth/shortlist", { shortlist: normalizedIds });
 
     persistGuestShortlist([]);
     persistVisibleShortlist(normalizedIds, "remote");

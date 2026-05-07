@@ -2,7 +2,7 @@ const User = require('../models/User');
 
 const getUsers = async (_req, res, next) => {
   try {
-    const users = await User.find().select('-password').sort({ createdAt: -1 });
+    const users = await User.find({ role: 'user' }).select('-password').sort({ createdAt: -1 });
 
     return res.status(200).json({
       data: users,

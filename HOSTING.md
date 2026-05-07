@@ -1,4 +1,4 @@
-# Complete hosting reference — `propzrealty.com` + `api.propzrealty.com`
+# Complete hosting reference — `propzrealty.in` + `api.propzrealty.in`
 
 This document explains **everything in one place**: what each part does, what to configure, and what the server **rejects** if wrong.
 
@@ -9,10 +9,10 @@ This document explains **everything in one place**: what each part does, what to
 ```
 Visitor browser
     │
-    ├─► https://propzrealty.com          → Static files (React build: client/dist)
+    ├─► https://propzrealty.in          → Static files (React build: client/dist)
     │       HTML, JS, CSS — no database here
     │
-    └─► https://api.propzrealty.com      → Node.js (this repo: server/)
+    └─► https://api.propzrealty.in      → Node.js (this repo: server/)
             /api/projects, /api/auth, /api/otp, /api/admin, …
             Talks to MongoDB, Firebase Admin, JWT, file uploads under /uploads
 ```
@@ -27,22 +27,22 @@ Visitor browser
 
 | Type | Host / Name | Value | Purpose |
 |------|-------------|-------|---------|
-| A | `@` | VPS or hosting IP | `propzrealty.com` |
-| A | `www` | same IP or CNAME to apex | `www.propzrealty.com` |
-| A | `api` | VPS IP where Node runs | `api.propzrealty.com` |
+| A | `@` | VPS or hosting IP | `propzrealty.in` |
+| A | `www` | same IP or CNAME to apex | `www.propzrealty.in` |
+| A | `api` | VPS IP where Node runs | `api.propzrealty.in` |
 
 SSL (HTTPS) is usually **Let’s Encrypt / Certbot** on a VPS, or your host’s “SSL” button.
 
 ---
 
-## 3. Frontend (`propzrealty.com`)
+## 3. Frontend (`propzrealty.in`)
 
 ### 3.1 Build (on your computer or CI)
 
 1. **`client/.env.production`** must contain (no trailing slash, no `/api` suffix):
 
    ```env
-   VITE_API_URL=https://api.propzrealty.com
+   VITE_API_URL=https://api.propzrealty.in
    ```
 
 2. Optional — Firebase **web** keys (if you don’t rely on fallbacks in code):
@@ -65,19 +65,19 @@ SSL (HTTPS) is usually **Let’s Encrypt / Certbot** on a VPS, or your host’s 
    npm run build
    ```
 
-4. Upload **everything inside** `client/dist/` to the document root for `propzrealty.com`.
+4. Upload **everything inside** `client/dist/` to the document root for `propzrealty.in`.
 
 ### 3.2 Firebase Console (required for phone OTP)
 
 **Authentication → Settings → Authorized domains** — add:
 
-- `propzrealty.com`
-- `www.propzrealty.com`
+- `propzrealty.in`
+- `www.propzrealty.in`
 - `localhost` (for local dev only)
 
 ---
 
-## 4. Backend (`api.propzrealty.com`)
+## 4. Backend (`api.propzrealty.in`)
 
 ### 4.1 Deploy the code
 
@@ -88,7 +88,7 @@ SSL (HTTPS) is usually **Let’s Encrypt / Certbot** on a VPS, or your host’s 
 
 ### 4.2 Reverse proxy (Nginx example)
 
-- Listen `443` for `api.propzrealty.com`
+- Listen `443` for `api.propzrealty.in`
 - `proxy_pass http://127.0.0.1:5000` (or whatever `PORT` is)
 - See `deploy/nginx.propzrealty.example.conf` in this repo
 
@@ -113,7 +113,7 @@ Use **`server/.env`** on the machine (never commit real secrets to Git).
 | `NODE_ENV` | `production` | Must be `production` for live. |
 | `JWT_SECRET` | Random string, **≥ 32 characters** | **Cannot** be: `changeme`, `secret`, `change_me_to_a_long_random_string`, or `your-super-secret-jwt-key-change-this-in-production-123456`. |
 | `MONGO_URI` | `mongodb+srv://...` or `mongodb://...` | Must be reachable from the server (Atlas: allow IP `0.0.0.0/0` or your VPS IP). |
-| `CORS_ORIGIN` | `https://propzrealty.com,https://www.propzrealty.com` | Exact origins of the **browser page** (comma-separated, spaces trimmed). **Not** the API URL. |
+| `CORS_ORIGIN` | `https://propzrealty.in,https://www.propzrealty.in` | Exact origins of the **browser page** (comma-separated, spaces trimmed). **Not** the API URL. |
 
 ### Strongly recommended
 
@@ -169,7 +169,7 @@ MONGO_URI=mongodb+srv://USER:PASSWORD@cluster.xxxxx.mongodb.net/propz?retryWrite
 JWT_SECRET=PASTE_A_LONG_RANDOM_SECRET_AT_LEAST_32_CHARACTERS
 
 # Browser origins that may call the API (your React site)
-CORS_ORIGIN=https://propzrealty.com,https://www.propzrealty.com
+CORS_ORIGIN=https://propzrealty.in,https://www.propzrealty.in
 
 TRUST_PROXY=1
 
@@ -196,7 +196,7 @@ After editing: restart Node (PM2: `pm2 restart propz-api`).
 
 ## 8. Admin user
 
-- URL: **`https://propzrealty.com/admin/login`**
+- URL: **`https://propzrealty.in/admin/login`**
 - Create admin with: `cd server && node scripts/seedAdmin.js` (needs `ADMIN_*` in `.env`).
 - Customers use **phone OTP** on `/login`; **admin** uses **email + password** (`/api/auth/login` allows admin in production).
 
@@ -204,7 +204,7 @@ After editing: restart Node (PM2: `pm2 restart propz-api`).
 
 ## 9. Why projects might be empty
 
-1. **API URL in build** — `VITE_API_URL` must be `https://api.propzrealty.com` before `npm run build`.
+1. **API URL in build** — `VITE_API_URL` must be `https://api.propzrealty.in` before `npm run build`.
 2. **CORS** — `CORS_ORIGIN` must include the exact site origin.
 3. **Mongo empty** — run seeds or add projects in admin.
 4. **Catalog filter** — public API only returns **approved** + **published** projects (see `server/controllers/projectController.js`).
@@ -214,12 +214,12 @@ After editing: restart Node (PM2: `pm2 restart propz-api`).
 ## 10. Verification commands
 
 ```bash
-curl -sS https://api.propzrealty.com/api/health
-curl -sS https://api.propzrealty.com/api/status
-curl -sS "https://api.propzrealty.com/api/projects?page=1&limit=3"
+curl -sS https://api.propzrealty.in/api/health
+curl -sS https://api.propzrealty.in/api/status
+curl -sS "https://api.propzrealty.in/api/projects?page=1&limit=3"
 ```
 
-In browser: **propzrealty.com** → F12 → **Network** → reload → API calls should go to **`api.propzrealty.com`**.
+In browser: **propzrealty.in** → F12 → **Network** → reload → API calls should go to **`api.propzrealty.in`**.
 
 ---
 

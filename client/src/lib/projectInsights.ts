@@ -2,11 +2,59 @@ import type { Project } from "@/services/projectService";
 
 export type RiskLevel = "Low" | "Medium" | "High";
 
+/**
+ * Commute hubs intentionally limited to well-known Bengaluru tech parks/campuses.
+ * This keeps filtering focused and predictable for working professionals.
+ */
 const HUB_PROFILES: Record<string, { label: string; keywords: string[]; peak: number; offPeak: number }> = {
-  whitefield: { label: "Whitefield IT Hub", keywords: ["whitefield", "kadugodi", "itpl", "hopefarm"], peak: 32, offPeak: 20 },
-  ecity: { label: "Electronic City", keywords: ["electronic city", "electronics city", "ecity", "bommasandra"], peak: 36, offPeak: 24 },
-  orr: { label: "Outer Ring Road", keywords: ["bellandur", "marathahalli", "sarjapur", "hsr", "koramangala"], peak: 34, offPeak: 22 },
-  airport: { label: "Airport Corridor", keywords: ["hebbal", "yelahanka", "devanahalli", "airport"], peak: 38, offPeak: 25 },
+  manyata: {
+    label: "Manyata Tech Park",
+    keywords: ["manyata", "nagawara", "hebbal", "thanisandra"],
+    peak: 36,
+    offPeak: 24,
+  },
+  itpl: {
+    label: "ITPL / ITPB (Whitefield)",
+    keywords: ["itpl", "itpb", "whitefield", "kadugodi", "hopefarm", "brookefield"],
+    peak: 34,
+    offPeak: 22,
+  },
+  ecospace: {
+    label: "RMZ EcoSpace (Bellandur)",
+    keywords: ["ecospace", "bellandur", "devarabeesanahalli", "sarjapur road"],
+    peak: 33,
+    offPeak: 21,
+  },
+  ecoworld: {
+    label: "Embassy TechVillage / EcoWorld",
+    keywords: ["ecoworld", "techtvillage", "tech village", "kadubeesanahalli", "bellandur"],
+    peak: 34,
+    offPeak: 22,
+  },
+  bagmane: {
+    label: "Bagmane Tech Park",
+    keywords: ["bagmane", "cv raman nagar", "mahadevapura", "doddanekundi"],
+    peak: 35,
+    offPeak: 23,
+  },
+  globalVillage: {
+    label: "Global Village Tech Park",
+    keywords: ["global village", "rajarajeshwari nagar", "rr nagar", "mysore road", "kengeri"],
+    peak: 38,
+    offPeak: 26,
+  },
+  ecityPhase1: {
+    label: "Electronic City Phase 1",
+    keywords: ["electronic city", "electronics city", "ecity", "phase 1", "huskur"],
+    peak: 37,
+    offPeak: 25,
+  },
+  ecityPhase2: {
+    label: "Electronic City Phase 2",
+    keywords: ["electronic city phase 2", "ecity phase 2", "bommasandra", "neeladri"],
+    peak: 39,
+    offPeak: 27,
+  },
 };
 
 function parseFirstNumber(input?: string): number {

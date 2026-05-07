@@ -1,6 +1,7 @@
-import { useState, useEffect } from "react";
-import { Calendar, Clock, MapPin, ExternalLink, Route } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { Calendar, MapPin, ExternalLink, Route, Navigation2, Clock, AlertCircle } from "lucide-react";
 import { getUserSiteVisitsByDate, SiteVisit } from "@/services/siteVisitService";
+import { formatVisitTimeDisplay } from "@/lib/visitTime";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,80 +9,382 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Link } from "react-router-dom";
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+declare const google: any;
+
+const MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || "";
+const ALL_VISITS_KEY = "__all__";
+
 interface SiteVisitsByDate {
   [date: string]: SiteVisit[];
 }
 
+interface RouteLeg {
+  from: string;
+  to: string;
+  distance: string;
+  duration: string;
+}
+
+let mapsApiPromise: Promise<void> | null = null;
+
+function loadMapsApi(apiKey: string): Promise<void> {
+  if (mapsApiPromise) return mapsApiPromise;
+  mapsApiPromise = new Promise((resolve, reject) => {
+    if ((window as any).google?.maps) {
+      resolve();
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=geometry`;
+    script.async = true;
+    script.defer = true;
+    script.onload = () => {
+      const ready = () => {
+        if ((window as any).google?.maps) {
+          resolve();
+          return;
+        }
+        mapsApiPromise = null;
+        reject(new Error("Google Maps script loaded but maps object is unavailable"));
+      };
+      setTimeout(ready, 0);
+    };
+    script.onerror = () => {
+      mapsApiPromise = null;
+      reject(new Error("Google Maps failed to load"));
+    };
+    document.head.appendChild(script);
+  });
+  return mapsApiPromise;
+}
+
+function markerIcon(number: number, isActive: boolean) {
+  const color = isActive ? "#8B1A1A" : "#6b7280";
+  const size = isActive ? 36 : 30;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${size / 2 - 2}" fill="${color}" stroke="white" stroke-width="2.5"/><text x="50%" y="50%" dominant-baseline="central" text-anchor="middle" fill="white" font-size="${size * 0.42}" font-weight="bold" font-family="sans-serif">${number}</text></svg>`;
+  return {
+    url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
+    scaledSize: new google.maps.Size(size, size),
+    anchor: new google.maps.Point(size / 2, size / 2),
+  };
+}
+
 const SiteVisitsMap = () => {
   const [visitsByDate, setVisitsByDate] = useState<SiteVisitsByDate>({});
-  const [selectedDate, setSelectedDate] = useState(format(new Date(), "yyyy-MM-dd"));
+  const [selectedDate, setSelectedDate] = useState("");
   const [selectedVisitIndex, setSelectedVisitIndex] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [mapsReady, setMapsReady] = useState(false);
+  const [mapsLoading, setMapsLoading] = useState(false);
+  const [mapsLoadError, setMapsLoadError] = useState<string | null>(null);
+  const [useIframeFallback, setUseIframeFallback] = useState(false);
+  const [routeLegs, setRouteLegs] = useState<RouteLeg[]>([]);
+  const [routeError, setRouteError] = useState<string | null>(null);
+  const [totalDistance, setTotalDistance] = useState<string | null>(null);
+  const [totalDuration, setTotalDuration] = useState<string | null>(null);
 
-  const fetchVisitsForDate = async (date: string) => {
+  const mapContainerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<any>(null);
+  const markersRef = useRef<any[]>([]);
+  const polylineRef = useRef<any>(null);
+  const infoWindowRef = useRef<any>(null);
+  const geocodeCacheRef = useRef<Map<string, any>>(new Map());
+  const mapIdleSeenRef = useRef(false);
+
+  const fetchVisitsForDate = async (date?: string) => {
+    const key = date && date.trim() ? date : ALL_VISITS_KEY;
     setLoading(true);
     try {
-      const visits = await getUserSiteVisitsByDate(date);
-      setVisitsByDate(prev => ({ ...prev, [date]: visits }));
-    } catch (error) {
-      console.error("Failed to fetch visits:", error);
+      const visits = await getUserSiteVisitsByDate(date || "");
+      setVisitsByDate((prev) => ({ ...prev, [key]: visits }));
+    } catch {
+      // silent fail
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchVisitsForDate(selectedDate);
+    void fetchVisitsForDate(selectedDate);
   }, [selectedDate]);
 
-  const visits = visitsByDate[selectedDate] || [];
+  const visits = selectedDate ? visitsByDate[selectedDate] || [] : visitsByDate[ALL_VISITS_KEY] || [];
 
   useEffect(() => {
     setSelectedVisitIndex(0);
   }, [selectedDate, visits.length]);
 
-  const activeVisit = visits[selectedVisitIndex] || visits[0];
+  const activeVisit = visits[selectedVisitIndex] ?? visits[0];
 
-  const tripLocations = visits.map((visit) => visit.location).filter(Boolean);
-  const mapEmbedUrl = activeVisit
-    ? `https://www.google.com/maps?q=${encodeURIComponent(activeVisit.location)}&z=15&output=embed`
-    : "";
+  useEffect(() => {
+    if (!MAPS_API_KEY) return;
+    setMapsLoading(true);
+    setMapsLoadError(null);
+    loadMapsApi(MAPS_API_KEY)
+      .then(() => {
+        setMapsReady(true);
+        setMapsLoading(false);
+      })
+      .catch(() => {
+        setMapsLoading(false);
+        setMapsLoadError("Google Maps failed to load. Check API key restrictions and allowed domains.");
+        setRouteError("Google Maps failed to load. Check your API key.");
+      });
+  }, []);
 
-  const mapUrl = tripLocations.length <= 1
-    ? activeVisit
-      ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(activeVisit.location)}`
-      : ""
-    : `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(tripLocations[0])}&destination=${encodeURIComponent(tripLocations[tripLocations.length - 1])}&waypoints=${tripLocations.slice(1, -1).map((location) => encodeURIComponent(location)).join("|")}&travelmode=driving`;
+  useEffect(() => {
+    if (!mapsReady || !mapContainerRef.current || mapRef.current) return;
+
+    mapIdleSeenRef.current = false;
+    mapRef.current = new google.maps.Map(mapContainerRef.current, {
+      center: { lat: 12.9716, lng: 77.5946 },
+      zoom: 12,
+      mapTypeControl: false,
+      streetViewControl: false,
+      fullscreenControl: true,
+      zoomControl: true,
+      styles: [{ featureType: "poi", elementType: "labels", stylers: [{ visibility: "off" }] }],
+    });
+
+    infoWindowRef.current = new google.maps.InfoWindow();
+    google.maps.event.addListenerOnce(mapRef.current, "idle", () => {
+      mapIdleSeenRef.current = true;
+      setUseIframeFallback(false);
+    });
+
+    const watchdog = window.setTimeout(() => {
+      if (!mapIdleSeenRef.current) {
+        setMapsLoadError("Interactive map is taking too long. Showing fallback map view.");
+        setUseIframeFallback(true);
+      }
+    }, 6000);
+
+    return () => {
+      window.clearTimeout(watchdog);
+    };
+  }, [mapsReady]);
+
+  useEffect(() => {
+    if (!mapsReady || !mapRef.current) return;
+
+    let cancelled = false;
+    markersRef.current.forEach((m) => m.setMap(null));
+    markersRef.current = [];
+    if (polylineRef.current) {
+      polylineRef.current.setMap(null);
+      polylineRef.current = null;
+    }
+    setRouteLegs([]);
+    setRouteError(null);
+    setTotalDistance(null);
+    setTotalDuration(null);
+
+    if (visits.length === 0) return;
+
+    const appendSuffix = (loc: string) => (/bengaluru|bangalore/i.test(loc) ? loc : `${loc}, Bengaluru, India`);
+    const geocoder = new google.maps.Geocoder();
+    const geocodeAddress = async (address: string): Promise<any | null> => {
+      const cached = geocodeCacheRef.current.get(address);
+      if (cached) return cached;
+      return new Promise((resolve) => {
+        geocoder.geocode({ address }, (results: any[], status: string) => {
+          if (status === "OK" && results?.[0]?.geometry?.location) {
+            const loc = results[0].geometry.location;
+            geocodeCacheRef.current.set(address, loc);
+            resolve(loc);
+            return;
+          }
+          resolve(null);
+        });
+      });
+    };
+
+    const renderVisits = async () => {
+      const addresses = visits.map((visit) => appendSuffix(visit.location));
+      const resolved = await Promise.all(addresses.map((address) => geocodeAddress(address)));
+      if (cancelled) return;
+
+      const positions: Array<any | null> = new Array(visits.length).fill(null);
+      const failed: string[] = [];
+      resolved.forEach((pos, i) => {
+        if (pos) positions[i] = pos;
+        else failed.push(visits[i].projectName || `Stop ${i + 1}`);
+      });
+
+      if (visits.length === 1) {
+        const onlyPos = positions[0];
+        if (onlyPos) {
+          mapRef.current.setCenter(onlyPos);
+          mapRef.current.setZoom(14);
+          markersRef.current = [addMarker(onlyPos, 1, visits[0], true)];
+        } else {
+          setRouteError("Could not locate this visit on map.");
+        }
+        return;
+      }
+
+      const bounds = new google.maps.LatLngBounds();
+      const legsData: RouteLeg[] = [];
+      const path: any[] = [];
+      let totalMeters = 0;
+
+      positions.forEach((pos, i) => {
+        if (!pos) return;
+        path.push(pos);
+        bounds.extend(pos);
+        markersRef.current.push(addMarker(pos, i + 1, visits[i], i === selectedVisitIndex));
+      });
+
+      if (path.length >= 2) {
+        polylineRef.current = new google.maps.Polyline({
+          path,
+          geodesic: true,
+          strokeColor: "#8B1A1A",
+          strokeOpacity: 0.75,
+          strokeWeight: 4,
+          map: mapRef.current,
+        });
+      }
+
+      for (let i = 0; i < visits.length - 1; i += 1) {
+        const fromPos = positions[i];
+        const toPos = positions[i + 1];
+        if (!fromPos || !toPos) continue;
+        const meters = google.maps.geometry?.spherical?.computeDistanceBetween(fromPos, toPos) || 0;
+        totalMeters += meters;
+        const mins = Math.max(5, Math.round((meters / 1000 / 28) * 60));
+        legsData.push({
+          from: visits[i].projectName,
+          to: visits[i + 1].projectName,
+          distance: meters >= 1000 ? `${(meters / 1000).toFixed(1)} km` : `${Math.round(meters)} m`,
+          duration: mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins} min`,
+        });
+      }
+
+      setRouteLegs(legsData);
+      setTotalDistance(totalMeters > 0 ? `${(totalMeters / 1000).toFixed(1)} km` : null);
+      const totalMins = legsData.reduce((sum, leg) => {
+        const m = leg.duration.match(/(\d+)\s*min/);
+        const h = leg.duration.match(/(\d+)h\s*(\d+)m/);
+        if (h) return sum + Number(h[1]) * 60 + Number(h[2]);
+        if (m) return sum + Number(m[1]);
+        return sum;
+      }, 0);
+      setTotalDuration(totalMins > 0 ? (totalMins >= 60 ? `${Math.floor(totalMins / 60)}h ${totalMins % 60}m` : `${totalMins} min`) : null);
+
+      if (markersRef.current.length > 0) {
+        mapRef.current.fitBounds(bounds, 72);
+        // Helps Google Maps redraw correctly after layout/date changes.
+        window.setTimeout(() => {
+          if (mapRef.current) {
+            google.maps.event.trigger(mapRef.current, "resize");
+          }
+        }, 0);
+      }
+
+      if (failed.length > 0) {
+        setRouteError(`Some locations could not be pinned: ${failed.slice(0, 3).join(", ")}${failed.length > 3 ? "..." : ""}.`);
+      }
+    };
+
+    void renderVisits();
+
+    return () => {
+      cancelled = true;
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapsReady, visits, selectedVisitIndex]);
+
+  useEffect(() => {
+    markersRef.current.forEach((marker, i) => {
+      if (!mapsReady) return;
+      marker.setIcon(markerIcon(i + 1, i === selectedVisitIndex));
+      marker.setZIndex(i === selectedVisitIndex ? 10 : 1);
+    });
+
+    const marker = markersRef.current[selectedVisitIndex];
+    if (marker && mapRef.current) {
+      mapRef.current.panTo(marker.getPosition());
+      if (mapRef.current.getZoom() < 14) mapRef.current.setZoom(14);
+    }
+  }, [selectedVisitIndex, mapsReady]);
+
+  function addMarker(position: any, number: number, visit: SiteVisit, isActive: boolean): any {
+    const marker = new google.maps.Marker({
+      position,
+      map: mapRef.current,
+      icon: markerIcon(number, isActive),
+      title: visit.projectName,
+      zIndex: isActive ? 10 : 1,
+    });
+
+    marker.addListener("click", () => {
+      setSelectedVisitIndex(number - 1);
+      infoWindowRef.current?.setContent(
+        `<div style="font-family:sans-serif;padding:6px 4px;min-width:180px"><p style="margin:0 0 4px;font-size:14px;font-weight:600;color:#111">${visit.projectName}</p><p style="margin:0 0 3px;font-size:12px;color:#6b7280">📍 ${visit.location}</p><p style="margin:0;font-size:12px;color:#6b7280">⏰ ${formatVisitTimeDisplay(visit.time)}</p></div>`,
+      );
+      infoWindowRef.current?.open(mapRef.current, marker);
+    });
+
+    return marker;
+  }
 
   const todayDate = format(new Date(), "yyyy-MM-dd");
   const maxDate = format(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), "yyyy-MM-dd");
+  const middleStops = visits.slice(1, -1).map((v) => v.location).filter(Boolean);
+  const encodedWaypoints = middleStops.map((loc) => encodeURIComponent(loc)).join("|");
+  const waypointsQuery = encodedWaypoints ? `&waypoints=${encodedWaypoints}` : "";
+
+  const mapUrl =
+    visits.length <= 1
+      ? activeVisit
+        ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(activeVisit.location)}`
+        : ""
+      : `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(visits[0].location)}&destination=${encodeURIComponent(
+          visits[visits.length - 1].location
+        )}${waypointsQuery}&travelmode=driving`;
+  const embeddedMapUrl =
+    visits.length <= 1
+      ? activeVisit
+        ? `https://maps.google.com/maps?q=${encodeURIComponent(activeVisit.location)}&output=embed`
+        : ""
+      : visits.length > 1
+        ? `https://maps.google.com/maps?output=embed&saddr=${encodeURIComponent(visits[0].location)}&daddr=${encodeURIComponent(
+            visits[visits.length - 1].location
+          )}${waypointsQuery}&dirflg=d`
+        : "";
+  // Prefer reliable iframe map render so users never see a blank map panel.
+  const shouldUseIframeMap = Boolean(embeddedMapUrl) || useIframeFallback;
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
-        <div>
-          <h2 className="text-2xl font-bold text-foreground font-display">My Site Visits</h2>
-          <p className="text-muted-foreground font-body">
-            Track your visit schedule and map route for each day.
-          </p>
-        </div>
-        <div className="flex flex-col sm:flex-row gap-3">
-          <div className="flex items-center gap-2">
-            <Badge variant={selectedDate === todayDate ? "default" : "secondary"}>
-              {visits.length} visit{visits.length !== 1 ? 's' : ''} today
-            </Badge>
+      <div className="rounded-2xl border border-border/60 bg-[linear-gradient(135deg,hsl(var(--primary)/0.12),transparent_45%),hsl(var(--card))] p-5 sm:p-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Visit Planner</p>
+            <h2 className="mt-1 text-2xl font-bold text-foreground font-display">My Site Visits</h2>
+            <p className="mt-1 text-sm text-muted-foreground font-body">
+              Review all upcoming visits, filter by date, and open optimized route in Google Maps.
+            </p>
           </div>
+          <Badge variant={selectedDate === todayDate ? "default" : "secondary"}>
+          {selectedDate
+            ? `${visits.length} visit${visits.length !== 1 ? "s" : ""} on this day`
+            : `${visits.length} total visit${visits.length !== 1 ? "s" : ""}`}
+          </Badge>
         </div>
       </div>
 
-      {/* Date Picker */}
       <Card>
         <CardHeader className="pb-4">
           <CardTitle className="flex items-center gap-2">
             <Calendar className="h-5 w-5" />
-            Select Date
+            Filter by Date
           </CardTitle>
+          <CardDescription>
+            Leave date empty to view all visits. Pick a date when you want a day-wise route.
+          </CardDescription>
         </CardHeader>
         <CardContent>
           <div className="flex flex-col sm:flex-row gap-3 items-stretch">
@@ -93,134 +396,187 @@ const SiteVisitsMap = () => {
               max={maxDate}
               className="flex-1"
             />
-            <Button 
-              onClick={() => fetchVisitsForDate(selectedDate)}
-              disabled={loading}
-              variant="outline"
+            <Button
+              onClick={() => setSelectedDate("")}
+              disabled={!selectedDate}
+              variant="secondary"
               className="shrink-0"
             >
-              {loading ? "Loading..." : "Refresh"}
+              Show All
+            </Button>
+            <Button onClick={() => void fetchVisitsForDate(selectedDate)} disabled={loading} variant="outline" className="shrink-0">
+              {loading ? "Loading…" : "Refresh"}
             </Button>
           </div>
         </CardContent>
       </Card>
 
-      {/* Visits List */}
       {visits.length > 0 ? (
-        <div className="grid gap-4 xl:grid-cols-[1.2fr_0.8fr] items-start">
+        <div className="space-y-4">
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base">Visit Schedule</CardTitle>
+              <CardDescription>
+                {selectedDate ? "Showing visits for selected date." : "Showing all scheduled visits."}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {visits.map((visit, index) => (
+                <button
+                  key={visit.id || visit._id || `${visit.projectId}-${index}`}
+                  type="button"
+                  onClick={() => setSelectedVisitIndex(index)}
+                  className={`w-full rounded-xl border px-3 py-3 text-left transition ${
+                    index === selectedVisitIndex ? "border-primary bg-primary/5" : "hover:bg-muted/40"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="min-w-0 truncate text-sm font-semibold text-foreground">
+                      {index + 1}. {visit.projectName}
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <Badge variant={index === selectedVisitIndex ? "default" : "secondary"} className="text-xs">
+                        {formatVisitTimeDisplay(visit.time)}
+                      </Badge>
+                      <Badge variant="outline" className="text-xs">
+                        {visit.date ? format(new Date(visit.date), "dd MMM") : "-"}
+                      </Badge>
+                    </div>
+                  </div>
+                  <p className="mt-1 truncate text-xs text-muted-foreground">{visit.location}</p>
+                </button>
+              ))}
+            </CardContent>
+          </Card>
+
+          <div className="grid gap-4 xl:grid-cols-[1.4fr_0.6fr] items-start">
           <Card className="overflow-hidden">
             <CardHeader className="pb-4">
               <CardTitle className="flex items-center gap-2">
                 <Route className="h-5 w-5" />
-                Map route for {format(new Date(selectedDate), 'MMM dd, yyyy')}
+                {selectedDate
+                  ? `Route map — ${format(new Date(selectedDate), "MMM dd, yyyy")}`
+                  : "Route map — all visits"}
               </CardTitle>
-              <CardDescription>
-                Select a stop to focus the map. The timeline follows your visit order and timing.
-              </CardDescription>
+              <CardDescription>Click a stop below to focus the map. Numbered pins match your visit order.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="overflow-hidden rounded-2xl border bg-muted/30">
-                {mapEmbedUrl ? (
+              <div className="relative overflow-hidden rounded-2xl border bg-muted/30">
+                {shouldUseIframeMap && embeddedMapUrl ? (
                   <iframe
-                    title="Site visit map"
-                    src={mapEmbedUrl}
-                    className="h-[420px] w-full border-0"
+                    title="Site visits map fallback"
+                    src={embeddedMapUrl}
+                    className="h-[420px] w-full"
                     loading="lazy"
-                    referrerPolicy="no-referrer-when-downgrade"
+                    style={{ border: 0 }}
+                    allowFullScreen
                   />
                 ) : (
-                  <div className="flex h-[420px] items-center justify-center text-muted-foreground">
-                    No mappable address available for this stop.
-                  </div>
+                  <div ref={mapContainerRef} className="h-[420px] w-full" />
                 )}
-              </div>
-
-              <div className="rounded-2xl border bg-background p-4">
-                <div className="flex items-center justify-between gap-3 mb-4">
-                  <div>
-                    <h3 className="text-sm font-semibold text-foreground">Route Levels</h3>
-                    <p className="text-xs text-muted-foreground">Ordered stops for the selected day</p>
+                {!MAPS_API_KEY ? (
+                  <div className="absolute inset-0 z-10 flex h-[420px] flex-col items-center justify-center gap-3 bg-muted/80 text-muted-foreground backdrop-blur-[1px]">
+                    <AlertCircle className="h-8 w-8 opacity-50" />
+                    <p className="text-sm font-medium">Google Maps API key not configured</p>
+                    <p className="text-xs text-center max-w-xs">Add <code className="bg-muted px-1 rounded">VITE_GOOGLE_MAPS_API_KEY</code> to your environment and rebuild.</p>
                   </div>
-                  <Badge variant="secondary">{visits.length} stops</Badge>
-                </div>
-
-                <div className="space-y-3">
-                  {visits.map((visit, index) => {
-                    const isActive = index === selectedVisitIndex;
-                    const isLast = index === visits.length - 1;
-
-                    return (
-                      <div key={visit.id} className="space-y-3">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedVisitIndex(index)}
-                          className={`w-full flex items-start gap-4 rounded-2xl border p-4 text-left transition-all ${isActive ? "border-primary bg-primary/5 shadow-sm" : "hover:bg-muted/40"}`}
-                        >
-                          <div className="flex flex-col items-center shrink-0">
-                            <div className={`flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold ${isActive ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"}`}>
-                              {index + 1}
-                            </div>
-                              <span className="mt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                              Site {index + 1}
-                            </span>
-                          </div>
-
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-3">
-                              <h4 className="truncate font-semibold text-foreground">{visit.projectName}</h4>
-                              <Badge variant={isActive ? "default" : "secondary"}>{visit.time}</Badge>
-                            </div>
-                            <div className="mt-2 flex items-start gap-2 text-sm text-muted-foreground">
-                              <MapPin className="mt-0.5 h-4 w-4 shrink-0" />
-                              <span>{visit.location}</span>
-                            </div>
-                          </div>
-                        </button>
-
-                        {!isLast && (
-                          <div className="flex items-center gap-3 px-4">
-                            <div className="w-10 flex justify-center">
-                              <div className="h-6 w-px bg-border" />
-                            </div>
-                            <div className="rounded-full border bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
-                              Next stop
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                ) : mapsLoadError && !shouldUseIframeMap ? (
+                  <div className="absolute inset-0 z-10 flex h-[420px] flex-col items-center justify-center gap-3 bg-muted/80 text-muted-foreground backdrop-blur-[1px]">
+                    <AlertCircle className="h-8 w-8 text-destructive/70" />
+                    <p className="text-sm font-medium text-foreground">Could not load Google Maps</p>
+                    <p className="text-xs text-center max-w-xs">{mapsLoadError}</p>
+                  </div>
+                ) : !mapsReady && !shouldUseIframeMap ? (
+                  <div className="absolute inset-0 z-10 flex h-[420px] flex-col items-center justify-center gap-3 bg-muted/80 text-muted-foreground backdrop-blur-[1px]">
+                    <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
+                    <p className="text-sm font-medium">{mapsLoading ? "Loading Google Maps..." : "Preparing map..."}</p>
+                  </div>
+                ) : null}
               </div>
 
+              {routeError && (
+                <div className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  {routeError}
+                </div>
+              )}
+
+              {(routeLegs.length > 0 || totalDistance) && (
+                <div className="rounded-2xl border bg-background">
+                  <div className="flex items-center justify-between gap-3 border-b px-4 py-3">
+                    <div className="flex items-center gap-2">
+                      <Navigation2 className="h-4 w-4 text-primary" />
+                      <span className="text-sm font-semibold text-foreground">Route summary</span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      {totalDistance ? (
+                        <Badge variant="secondary" className="text-xs gap-1">
+                          <MapPin className="h-3 w-3" />
+                          {totalDistance} total
+                        </Badge>
+                      ) : null}
+                      {totalDuration ? (
+                        <Badge variant="secondary" className="text-xs gap-1">
+                          <Clock className="h-3 w-3" />
+                          {totalDuration} total
+                        </Badge>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="divide-y">
+                    {routeLegs.map((leg, i) => (
+                      <div key={i} className="flex items-center gap-3 px-4 py-3">
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-primary-foreground">{i + 1}</span>
+                          <span className="text-muted-foreground">→</span>
+                          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-muted text-[11px] font-bold text-foreground">{i + 2}</span>
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs text-muted-foreground">
+                            <span className="font-medium text-foreground">{leg.from}</span>
+                            {" → "}
+                            <span className="font-medium text-foreground">{leg.to}</span>
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2 text-xs font-semibold text-foreground">
+                          <span className="rounded-md bg-muted px-2 py-0.5">{leg.distance}</span>
+                          <span className="rounded-md bg-primary/10 px-2 py-0.5 text-primary">{leg.duration}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </CardContent>
           </Card>
 
           <div className="space-y-4">
             <Card>
               <CardHeader>
-                <CardTitle>Visit details</CardTitle>
+                <CardTitle>Visit detail</CardTitle>
                 <CardDescription>
                   Stop {selectedVisitIndex + 1} of {visits.length}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
                 <div>
-                  <p className="text-sm text-muted-foreground">Project</p>
+                  <p className="text-xs text-muted-foreground uppercase tracking-wide mb-0.5">Project</p>
                   <p className="font-semibold text-foreground">{activeVisit?.projectName}</p>
                 </div>
                 <div>
-                  <p className="text-sm text-muted-foreground">Location</p>
-                  <p className="text-foreground">{activeVisit?.location}</p>
+                  <p className="text-xs text-muted-foreground uppercase tracking-wide mb-0.5">Location</p>
+                  <p className="text-sm text-foreground">{activeVisit?.location}</p>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="rounded-xl border p-3">
                     <p className="text-xs uppercase tracking-wide text-muted-foreground">Date</p>
-                    <p className="mt-1 font-semibold text-foreground">{format(new Date(selectedDate), 'dd MMM')}</p>
+                    <p className="mt-1 font-semibold text-foreground">
+                      {activeVisit?.date ? format(new Date(activeVisit.date), "dd MMM") : "-"}
+                    </p>
                   </div>
                   <div className="rounded-xl border p-3">
                     <p className="text-xs uppercase tracking-wide text-muted-foreground">Time</p>
-                    <p className="mt-1 font-semibold text-foreground">{activeVisit?.time}</p>
+                    <p className="mt-1 font-semibold text-foreground">{formatVisitTimeDisplay(activeVisit?.time)}</p>
                   </div>
                 </div>
               </CardContent>
@@ -231,11 +587,10 @@ const SiteVisitsMap = () => {
                 <CardHeader>
                   <CardTitle>Open in Google Maps</CardTitle>
                   <CardDescription>
-                    {visits.length > 1 ? "Launch the full visit route in Google Maps directions." : "Open the selected stop directly in Google Maps."}
+                    {visits.length > 1 ? "Launch the full multi-stop route in Google Maps." : "Open this stop in Google Maps."}
                   </CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-3">
-                  <Input value={mapUrl} readOnly className="font-mono text-xs" />
+                <CardContent>
                   <Button asChild className="w-full">
                     <a href={mapUrl} target="_blank" rel="noopener noreferrer">
                       <ExternalLink className="mr-2 h-4 w-4" />
@@ -247,15 +602,16 @@ const SiteVisitsMap = () => {
             )}
           </div>
         </div>
+        </div>
       ) : (
-        <Card className="text-center py-12">
+        <Card className="text-center py-14">
           <MapPin className="h-12 w-12 text-muted-foreground mx-auto mb-4 opacity-50" />
-          <h3 className="text-lg font-semibold text-muted-foreground mb-2">No visits booked</h3>
-          <p className="text-sm text-muted-foreground mb-6 font-body">
-            Book site visits from project pages. Multiple visits same day will show as ordered pins 1-4 on map.
+          <h3 className="text-lg font-semibold text-foreground mb-2">No Site Visits Yet</h3>
+          <p className="text-sm text-muted-foreground mb-6 font-body max-w-md mx-auto">
+            Book visits from any project page. Your complete schedule will appear here automatically with date filter and route view.
           </p>
-          <Button asChild variant="outline">
-            <Link to="/projects">Browse Projects</Link>
+          <Button asChild>
+            <Link to="/projects">Explore Projects</Link>
           </Button>
         </Card>
       )}
@@ -264,4 +620,3 @@ const SiteVisitsMap = () => {
 };
 
 export default SiteVisitsMap;
-

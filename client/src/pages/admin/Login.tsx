@@ -44,7 +44,11 @@ const Login: React.FC = () => {
 
     try {
       setIsLoading(true);
-      await loginAdmin(email, password);
+      const result = await loginAdmin(email, password);
+      if (result?.mfaRequired) {
+        navigate("/admin/mfa", { replace: true });
+        return;
+      }
       navigate("/admin/dashboard", { replace: true });
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : "Invalid email or password";
@@ -58,7 +62,7 @@ const Login: React.FC = () => {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-mesh p-4">
       <div className="mb-8 text-center">
-        <h1 className="mb-2 font-display text-4xl font-bold text-foreground">Propz</h1>
+        <h1 className="mb-2 font-display text-4xl font-bold text-foreground">Propz Realty</h1>
         <p className="text-sm font-medium uppercase tracking-[0.2em] text-primary">Admin</p>
         <p className="mt-2 text-muted-foreground">Administrator sign-in only</p>
       </div>
@@ -120,9 +124,6 @@ const Login: React.FC = () => {
                 )}
               </Button>
 
-              <div className="text-center text-xs text-muted-foreground">
-                <p>Demo credentials available upon request</p>
-              </div>
             </form>
           </CardContent>
         </Card>

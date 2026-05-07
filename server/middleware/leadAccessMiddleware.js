@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const { getJwtFromRequest } = require('../lib/authCookie');
 
 const normalizePhone = (raw) => String(raw || '').replace(/\D/g, '').slice(-10);
 
@@ -8,11 +9,9 @@ const verifyLeadAccess = (req, res, next) => {
       return next();
     }
 
-    const authHeader = String(req.headers.authorization || '');
-
-    if (authHeader.startsWith('Bearer ')) {
-      const token = authHeader.split(' ')[1];
-      jwt.verify(token, process.env.JWT_SECRET);
+    const sessionJwt = getJwtFromRequest(req);
+    if (sessionJwt) {
+      jwt.verify(sessionJwt, process.env.JWT_SECRET, { algorithms: ['HS256'] });
       return next();
     }
 
@@ -23,7 +22,7 @@ const verifyLeadAccess = (req, res, next) => {
       });
     }
 
-    const decoded = jwt.verify(otpProofToken, process.env.JWT_SECRET);
+    const decoded = jwt.verify(otpProofToken, process.env.JWT_SECRET, { algorithms: ['HS256'] });
 
     if (!decoded || decoded.purpose !== 'lead-create' || !decoded.phone) {
       return res.status(401).json({

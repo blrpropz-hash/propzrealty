@@ -114,7 +114,7 @@ function doPost(e) {
   const phone = data.phone;
   const otp = data.otp;
   
-  const message = `Your Propz verification code is: ${otp}. Valid for 10 minutes.`;
+  const message = `Your Propz Realty verification code is: ${otp}. Valid for 10 minutes.`;
   
   // Using Fast2SMS (replace with your API)
   const apiKey = "YOUR_FAST2SMS_API_KEY";

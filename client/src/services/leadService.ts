@@ -1,5 +1,5 @@
 import axios from "axios";
-import { getApiBaseUrl } from "@/lib/apiBase";
+import { apiClient } from "@/lib/apiClient";
 
 const OTP_PROOF_STORAGE_KEY = "leadOtpProofToken";
 
@@ -14,16 +14,15 @@ export interface LeadPayload {
 }
 
 /**
- * Persists marketing leads to MongoDB via `/api/public/leads` (no JWT/OTP gate).
+ * Persists marketing leads via `POST /public/leads` on the API (no JWT/OTP gate).
  * OTP flows still verify the user first; the lead row is stored the same way as Book a site visit.
  */
 export const submitLead = async (payload: LeadPayload) => {
-  const API_BASE = getApiBaseUrl();
   const phone = String(payload.phone || "").replace(/\D/g, "").slice(-10);
 
   try {
-    const res = await axios.post(
-      `${API_BASE}/api/public/leads`,
+    const res = await apiClient.post(
+      "/public/leads",
       {
         name: payload.name.trim(),
         phone,

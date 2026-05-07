@@ -1,9 +1,8 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
-import Navbar from "@/components/Navbar";
 import WatermarkedImage from "@/components/WatermarkedImage";
-import PropzLogo from "@/assets/Propz Brick_Color Logo.png";
+import PropzLogo from "@/assets/propz-logo.png";
 import heroBg from "@/assets/hero-bg.jpg";
 import webbanner1 from "@/assets/project-1.jpg";
 import webBanner2 from "@/assets/project-2.jpg";
@@ -81,8 +80,6 @@ export default function About() {
         <meta property="og:url" content={`${SITE_ORIGIN}/about`} />
         <meta property="og:type" content="website" />
       </Helmet>
-
-      <Navbar />
 
       <main>
         {/* Hero — split: full-bleed photo (no overlay) + copy on solid card */}
@@ -383,9 +380,9 @@ export default function About() {
 
       <footer className="border-t bg-card">
         <div className="container py-8 text-center">
-          <img src={PropzLogo} alt="Propz" className="h-10 w-auto mx-auto object-contain" />
+          <img src={PropzLogo} alt="Propz Realty" className="h-10 w-auto mx-auto object-contain" />
           <p className="text-sm text-muted-foreground mt-1 font-body">
-            Propz Realty · Buy direct from developers · © 2026 Propz
+            Propz Realty · Buy direct from developers · © 2026 Propz Realty
           </p>
         </div>
       </footer>

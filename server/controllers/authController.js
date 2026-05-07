@@ -1,26 +1,54 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const Project = require('../models/Project');
-const { logUserActivity } = require('../utils/activityLogger');
+const UserActivity = require('../models/UserActivity');
+const ActiveSession = require('../models/ActiveSession');
+const { logUserActivity, getClientIp, sanitizeSessionId } = require('../utils/activityLogger');
 const { isPasswordAuthDisabled } = require('../config/env');
+const { setAuthCookie, clearAuthCookie } = require('../lib/authCookie');
+const {
+  createBackupCodes,
+  generateSetupSecret,
+  normalizeBackupCode,
+  normalizeOtpCode,
+  verifyTotp,
+} = require('../lib/adminMfa');
 
-const createToken = (user) =>
+const isSyntheticPlaceholderEmail = (e) =>
+  typeof e === 'string' && /^\d{10}@(otp|sms)\.propz\.local$/i.test(e.trim());
+
+const createToken = (user, options = {}) =>
   jwt.sign(
     {
       id: user._id,
       role: user.role,
       email: user.email,
+      username: user.username || '',
+      mfaVerified: options.mfaVerified !== undefined ? Boolean(options.mfaVerified) : user.role !== 'admin',
     },
     process.env.JWT_SECRET,
     { expiresIn: '7d' }
   );
 
+const createAdminMfaTicket = (user) =>
+  jwt.sign(
+    {
+      purpose: 'admin-mfa',
+      id: user._id,
+      role: user.role,
+    },
+    process.env.JWT_SECRET,
+    { expiresIn: '10m' },
+  );
+
 const sanitizeUser = (user) => ({
   _id: user._id,
   name: user.name,
+  username: user.username || '',
   phone: user.phone,
-  email: user.email,
+  email: isSyntheticPlaceholderEmail(user.email) ? '' : (user.email || ''),
   role: user.role,
+  adminMfaEnabled: Boolean(user.adminMfaEnabled),
   createdAt: user.createdAt,
 });
 
@@ -81,7 +109,40 @@ const allowedTrackedActions = new Set([
   'chatbot.project.open',
 ]);
 
+const linkAnonymousActivitiesToUser = async (req, user) => {
+  const userId = user?._id ? String(user._id) : '';
+  if (!userId) return;
+
+  const ipAddress = getClientIp(req);
+  const sessionId = sanitizeSessionId(req?.body?.sessionId || req?.headers?.['x-activity-session-id']);
+  if (!ipAddress && !sessionId) return;
+
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const query = {
+    user: null,
+    action: { $in: Array.from(allowedTrackedActions) },
+    createdAt: { $gte: since },
+    $or: [],
+  };
+  if (sessionId) query.$or.push({ sessionId });
+  if (ipAddress) query.$or.push({ ipAddress });
+  if (!query.$or.length) return;
+
+  await UserActivity.updateMany(query, {
+    $set: {
+      user: userId,
+      userName: user.name || user.username || 'User',
+      isAuthenticated: true,
+    },
+    $unset: { matchedCandidate: 1 },
+  });
+};
+
 const sanitizeShortText = (value, maxLength = 120) => String(value || '').trim().slice(0, maxLength);
+const GENERIC_LOGIN_ERROR = 'Invalid username/phone/email or password';
+const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj || {}, key);
+const collectUnknownKeys = (input, allowedKeys = []) =>
+  Object.keys(input || {}).filter((key) => !allowedKeys.includes(key));
 
 const toNumberInRange = (value, min, max) => {
   const numeric = Number(value);
@@ -174,7 +235,7 @@ const buildTrackedActivityPayload = async (action, reqBody = {}) => {
     return {
       entityType: 'chatbot',
       entityId: '',
-      entityName: 'Propz Property Assistant',
+      entityName: 'Propz Realty Assistant',
       details: 'Started chatbot session',
       metadata,
     };
@@ -195,7 +256,7 @@ const buildTrackedActivityPayload = async (action, reqBody = {}) => {
     return {
       entityType: 'chatbot',
       entityId: '',
-      entityName: 'Propz Property Assistant',
+      entityName: 'Propz Realty Assistant',
       details: `Submitted chatbot search with ${count} matches`,
       metadata,
     };
@@ -229,54 +290,126 @@ const buildTrackedActivityPayload = async (action, reqBody = {}) => {
   };
 };
 
-const register = async (req, res, next) => {
+/** Public sign-up uses Firebase SMS OTP + /api/otp/verify-firebase only (no email required). */
+const register = async (req, res) => {
+  return res.status(403).json({
+    message:
+      'Use the Sign up flow on the app: enter your mobile number and we will send an OTP to verify it.',
+  });
+};
+
+const login = async (req, res, next) => {
   try {
-    if (isPasswordAuthDisabled()) {
-      return res.status(403).json({
-        message:
-          'Email and password registration is disabled. Please sign in with your mobile number — we will verify it with OTP.',
-      });
-    }
-
-    const { name, phone, email, password } = req.body;
-    const errors = [];
-    const normalizedName = String(name || '').trim();
-    const normalizedPhone = String(phone || '').trim();
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-
-    if (!normalizedName) errors.push('Name is required');
-    if (!normalizedPhone) errors.push('Phone is required');
-    if (!normalizedEmail) errors.push('Email is required');
-    if (!password || password.length < 6) errors.push('Password must be at least 6 characters');
-
-    if (errors.length) {
+    const { phone, email, password, username } = req.body;
+    const unknownKeys = collectUnknownKeys(req.body, ['phone', 'email', 'password', 'username', 'sessionId']);
+    if (unknownKeys.length) {
       return next({
         statusCode: 400,
         message: 'Validation failed',
-        errors,
+        errors: [`Unsupported fields: ${unknownKeys.join(', ')}`],
       });
     }
+    if (hasOwn(req.body, 'sessionId') && String(req.body.sessionId || '').trim().length > 120) {
+      return next({ statusCode: 400, message: 'Validation failed', errors: ['sessionId is too long'] });
+    }
 
-    const existingUser = await User.findOne({ email: normalizedEmail });
-    if (existingUser) {
+    if (!password) {
+      return next({ statusCode: 400, message: 'Password is required', errors: [] });
+    }
+    if (String(password).length > 256) {
+      return next({ statusCode: 400, message: 'Validation failed', errors: ['Password is too long'] });
+    }
+
+    let user;
+
+    // Explicit username (preferred for password users)
+    if (username) {
+      const u = String(username).trim().toLowerCase();
+      user = await User.findOne({ username: u }).select('+password');
+      if (!user) {
+        return next({
+          statusCode: 401,
+          message: GENERIC_LOGIN_ERROR,
+          errors: [],
+        });
+      }
+    } else if (phone) {
+      const normalizedPhone = String(phone).replace(/\D/g, '').slice(-10);
+      if (!/^\d{10}$/.test(normalizedPhone)) {
+        return next({ statusCode: 400, message: 'Enter a valid 10-digit phone number', errors: [] });
+      }
+      user = await User.findOne({ phone: normalizedPhone }).select('+password');
+      if (!user) {
+        return next({
+          statusCode: 401,
+          message: GENERIC_LOGIN_ERROR,
+          errors: [],
+        });
+      }
+    } else if (email) {
+      const normalizedEmail = String(email).trim().toLowerCase();
+      user = await User.findOne({ email: normalizedEmail }).select('+password');
+      if (!user) {
+        return next({ statusCode: 401, message: GENERIC_LOGIN_ERROR, errors: [] });
+      }
+    } else {
       return next({
-        statusCode: 409,
-        message: 'Email already exists',
+        statusCode: 400,
+        message: 'Username, phone number, or email is required',
         errors: [],
       });
     }
 
-    const user = await User.create({
-      name: normalizedName,
-      phone: normalizedPhone,
-      email: normalizedEmail,
-      password,
-      role: 'user',
+    if (isPasswordAuthDisabled() && user.role !== 'admin') {
+      return res.status(403).json({ message: 'Password login is disabled. Please contact support.' });
+    }
+
+    if (typeof user.isLoginLocked === 'function' && user.isLoginLocked()) {
+      return next({
+        statusCode: 423,
+        message: 'Account temporarily locked due to repeated failed logins. Try again later.',
+        errors: [],
+      });
+    }
+
+    const isMatch = await user.comparePassword(password);
+    if (!isMatch) {
+      if (typeof user.registerFailedLoginAttempt === 'function') {
+        await user.registerFailedLoginAttempt();
+      }
+      return next({ statusCode: 401, message: GENERIC_LOGIN_ERROR, errors: [] });
+    }
+
+    if (typeof user.clearLoginLockState === 'function') {
+      await user.clearLoginLockState();
+    }
+
+    await linkAnonymousActivitiesToUser(req, user);
+
+    await logUserActivity({
+      req,
+      action: 'auth.login',
+      entityType: 'user',
+      entityId: String(user._id),
+      entityName: user.name || user.username || String(user._id),
+      details: 'User logged in',
+      metadata: { role: user.role },
     });
 
-    return res.status(201).json({
-      message: 'User registered successfully',
-      token: createToken(user),
+    if (user.role === 'admin' && user.adminMfaEnabled) {
+      return res.status(200).json({
+        message: 'MFA verification required',
+        mfaRequired: true,
+        mfaTicket: createAdminMfaTicket(user),
+        user: sanitizeUser(user),
+      });
+    }
+
+    const jwt = createToken(user, { mfaVerified: true });
+    setAuthCookie(res, jwt);
+    return res.status(200).json({
+      message: 'Login successful',
+      mfaRequired: false,
       user: sanitizeUser(user),
     });
   } catch (error) {
@@ -284,48 +417,212 @@ const register = async (req, res, next) => {
   }
 };
 
-const login = async (req, res, next) => {
+const logout = async (_req, res, next) => {
   try {
-    const { email, password } = req.body;
-    const normalizedEmail = String(email || '').trim().toLowerCase();
+    clearAuthCookie(res);
+    return res.status(200).json({ message: 'Logged out' });
+  } catch (error) {
+    return next(error);
+  }
+};
 
-    if (!normalizedEmail || !password) {
+const getAdminMfaStatus = async (req, res, next) => {
+  try {
+    if (!req.user || req.user.role !== 'admin') {
+      return next({ statusCode: 403, message: 'Admin access required', errors: [] });
+    }
+    return res.status(200).json({
+      enabled: Boolean(req.user.adminMfaEnabled),
+      backupCodesRemaining: Array.isArray(req.user.adminMfaBackupCodes) ? req.user.adminMfaBackupCodes.length : 0,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const beginAdminMfaSetup = async (req, res, next) => {
+  try {
+    const unknownKeys = collectUnknownKeys(req.body, []);
+    if (unknownKeys.length) {
+      return next({ statusCode: 400, message: 'Validation failed', errors: ['No payload expected for this endpoint'] });
+    }
+    if (!req.user || req.user.role !== 'admin') {
+      return next({ statusCode: 403, message: 'Admin access required', errors: [] });
+    }
+
+    const freshUser = await User.findById(req.user._id).select('+adminMfaSecret +adminMfaTempSecret +adminMfaTempExpiresAt +adminMfaBackupCodes');
+    if (!freshUser) return next({ statusCode: 404, message: 'Admin user not found', errors: [] });
+
+    const generated = generateSetupSecret(freshUser.email || freshUser.username || String(freshUser._id));
+    freshUser.adminMfaTempSecret = generated.base32;
+    freshUser.adminMfaTempExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
+    await freshUser.save();
+
+    return res.status(200).json({
+      message: 'MFA setup initiated',
+      secret: generated.base32,
+      otpauthUrl: generated.otpauth_url,
+      expiresAt: freshUser.adminMfaTempExpiresAt,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const confirmAdminMfaSetup = async (req, res, next) => {
+  try {
+    if (!req.user || req.user.role !== 'admin') {
+      return next({ statusCode: 403, message: 'Admin access required', errors: [] });
+    }
+
+    const otpCode = normalizeOtpCode(req.body?.code);
+    const unknownKeys = collectUnknownKeys(req.body, ['code']);
+    if (unknownKeys.length) {
       return next({
         statusCode: 400,
         message: 'Validation failed',
-        errors: ['Email and password are required'],
+        errors: [`Unsupported fields: ${unknownKeys.join(', ')}`],
       });
     }
-
-    const user = await User.findOne({ email: normalizedEmail }).select('+password');
-
-    if (!user) {
-      return next({
-        statusCode: 401,
-        message: 'Invalid credentials',
-        errors: [],
-      });
+    if (!otpCode || otpCode.length !== 6) {
+      return next({ statusCode: 400, message: 'Enter a valid 6-digit MFA code', errors: [] });
     }
 
-    if (isPasswordAuthDisabled() && user.role !== 'admin') {
-      return res.status(403).json({
-        message:
-          'Sign in with your mobile number on the Propz app — OTP verification is required for customer accounts.',
-      });
+    const freshUser = await User.findById(req.user._id).select('+adminMfaSecret +adminMfaTempSecret +adminMfaTempExpiresAt +adminMfaBackupCodes');
+    if (!freshUser) return next({ statusCode: 404, message: 'Admin user not found', errors: [] });
+    if (!freshUser.isAdminMfaTempValid()) {
+      return next({ statusCode: 400, message: 'MFA setup expired. Please restart setup.', errors: [] });
     }
 
-    const isMatch = await user.comparePassword(password);
-    if (!isMatch) {
-      return next({
-        statusCode: 401,
-        message: 'Invalid credentials',
-        errors: [],
-      });
+    const ok = verifyTotp(freshUser.adminMfaTempSecret, otpCode);
+    if (!ok) {
+      return next({ statusCode: 401, message: 'Invalid MFA code', errors: [] });
     }
+
+    const backupCodes = createBackupCodes(8);
+    freshUser.adminMfaEnabled = true;
+    freshUser.adminMfaSecret = freshUser.adminMfaTempSecret;
+    freshUser.adminMfaTempSecret = '';
+    freshUser.adminMfaTempExpiresAt = null;
+    freshUser.setAdminBackupCodes(backupCodes);
+    await freshUser.save();
 
     return res.status(200).json({
+      message: 'MFA enabled successfully',
+      backupCodes,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const disableAdminMfa = async (req, res, next) => {
+  try {
+    if (!req.user || req.user.role !== 'admin') {
+      return next({ statusCode: 403, message: 'Admin access required', errors: [] });
+    }
+
+    const unknownKeys = collectUnknownKeys(req.body, ['code', 'backupCode']);
+    if (unknownKeys.length) {
+      return next({
+        statusCode: 400,
+        message: 'Validation failed',
+        errors: [`Unsupported fields: ${unknownKeys.join(', ')}`],
+      });
+    }
+    const code = normalizeOtpCode(req.body?.code);
+    const backupCode = normalizeBackupCode(req.body?.backupCode);
+    if (!code && !backupCode) {
+      return next({ statusCode: 400, message: 'MFA code or backup code is required', errors: [] });
+    }
+
+    const freshUser = await User.findById(req.user._id).select('+adminMfaSecret +adminMfaTempSecret +adminMfaTempExpiresAt +adminMfaBackupCodes');
+    if (!freshUser) return next({ statusCode: 404, message: 'Admin user not found', errors: [] });
+
+    if (!freshUser.adminMfaEnabled || !freshUser.adminMfaSecret) {
+      return res.status(200).json({ message: 'MFA already disabled' });
+    }
+
+    let verified = false;
+    if (code && verifyTotp(freshUser.adminMfaSecret, code)) {
+      verified = true;
+    } else if (backupCode && freshUser.consumeAdminBackupCode(backupCode)) {
+      verified = true;
+    }
+
+    if (!verified) {
+      return next({ statusCode: 401, message: 'Invalid MFA code', errors: [] });
+    }
+
+    freshUser.adminMfaEnabled = false;
+    freshUser.adminMfaSecret = '';
+    freshUser.adminMfaTempSecret = '';
+    freshUser.adminMfaTempExpiresAt = null;
+    freshUser.adminMfaBackupCodes = [];
+    await freshUser.save();
+
+    return res.status(200).json({ message: 'MFA disabled successfully' });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const verifyAdminMfaLogin = async (req, res, next) => {
+  try {
+    const unknownKeys = collectUnknownKeys(req.body, ['mfaTicket', 'code', 'backupCode']);
+    if (unknownKeys.length) {
+      return next({
+        statusCode: 400,
+        message: 'Validation failed',
+        errors: [`Unsupported fields: ${unknownKeys.join(', ')}`],
+      });
+    }
+    const mfaTicket = String(req.body?.mfaTicket || '').trim();
+    const code = normalizeOtpCode(req.body?.code);
+    const backupCode = normalizeBackupCode(req.body?.backupCode);
+
+    if (!mfaTicket) {
+      return next({ statusCode: 400, message: 'MFA ticket is required', errors: [] });
+    }
+    if (!code && !backupCode) {
+      return next({ statusCode: 400, message: 'MFA code or backup code is required', errors: [] });
+    }
+
+    let decoded;
+    try {
+      decoded = jwt.verify(mfaTicket, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+    } catch (_err) {
+      return next({ statusCode: 401, message: 'MFA session expired. Please login again.', errors: [] });
+    }
+
+    if (!decoded || decoded.purpose !== 'admin-mfa' || decoded.role !== 'admin' || !decoded.id) {
+      return next({ statusCode: 401, message: 'Invalid MFA ticket', errors: [] });
+    }
+
+    const user = await User.findById(decoded.id).select('+adminMfaSecret +adminMfaBackupCodes');
+    if (!user || user.role !== 'admin') {
+      return next({ statusCode: 401, message: 'Admin account not found', errors: [] });
+    }
+    if (!user.adminMfaEnabled || !user.adminMfaSecret) {
+      return next({ statusCode: 400, message: 'MFA is not enabled for this account', errors: [] });
+    }
+
+    let verified = false;
+    if (code && verifyTotp(user.adminMfaSecret, code)) {
+      verified = true;
+    } else if (backupCode && user.consumeAdminBackupCode(backupCode)) {
+      verified = true;
+      await user.save();
+    }
+
+    if (!verified) {
+      return next({ statusCode: 401, message: 'Invalid MFA code', errors: [] });
+    }
+
+    const sessionJwt = createToken(user, { mfaVerified: true });
+    setAuthCookie(res, sessionJwt);
+    return res.status(200).json({
       message: 'Login successful',
-      token: createToken(user),
       user: sanitizeUser(user),
     });
   } catch (error) {
@@ -441,6 +738,79 @@ const trackActivity = async (req, res, next) => {
   }
 };
 
+const trackPublicActivity = async (req, res, next) => {
+  try {
+    const action = String(req.body?.action || '').trim();
+    if (!allowedTrackedActions.has(action)) {
+      return next({
+        statusCode: 400,
+        message: 'Unsupported activity action',
+        errors: [],
+      });
+    }
+
+    const payload = await buildTrackedActivityPayload(action, req.body || {});
+    await logUserActivity({
+      req,
+      action,
+      entityType: payload.entityType,
+      entityId: payload.entityId,
+      entityName: payload.entityName,
+      details: payload.details,
+      metadata: payload.metadata,
+      actor: {
+        id: null,
+        name: 'Guest',
+        sessionId: req.body?.sessionId,
+      },
+    });
+    return res.status(200).json({ message: 'Activity tracked' });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const trackHeartbeat = async (req, res, next) => {
+  try {
+    const sessionId = sanitizeSessionId(req.body?.sessionId || req.headers?.['x-activity-session-id']);
+    if (!sessionId) {
+      return next({
+        statusCode: 400,
+        message: 'sessionId is required',
+        errors: [],
+      });
+    }
+
+    const currentPath = sanitizeShortText(req.body?.path || '/', 200) || '/';
+    const userAgent = sanitizeShortText(req.headers['user-agent'] || '', 300);
+    const userId = req.user?._id ? String(req.user._id) : null;
+    const role = req.user?.role ? String(req.user.role) : 'guest';
+    const userName = req.user?.name ? String(req.user.name) : 'Guest';
+
+    await ActiveSession.findOneAndUpdate(
+      { sessionId },
+      {
+        $set: {
+          sessionId,
+          user: userId,
+          userName,
+          role,
+          currentPath,
+          ipAddress: getClientIp(req),
+          userAgent,
+          isAuthenticated: Boolean(userId),
+          lastSeenAt: new Date(),
+        },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+
+    return res.status(200).json({ message: 'Heartbeat tracked' });
+  } catch (error) {
+    return next(error);
+  }
+};
+
 const getSavedSearches = async (req, res, next) => {
   try {
     const savedSearches = normalizeSavedSearches(req.user.savedSearches || []);
@@ -482,10 +852,18 @@ const updateSavedSearches = async (req, res, next) => {
 module.exports = {
   register,
   login,
+  logout,
+  verifyAdminMfaLogin,
+  getAdminMfaStatus,
+  beginAdminMfaSetup,
+  confirmAdminMfaSetup,
+  disableAdminMfa,
   getMe,
   getShortlist,
   updateShortlist,
   getSavedSearches,
   updateSavedSearches,
   trackActivity,
+  trackPublicActivity,
+  trackHeartbeat,
 };

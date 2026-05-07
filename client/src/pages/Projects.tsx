@@ -19,6 +19,8 @@ import {
   ArrowUpRight,
   Filter,
   Sparkles,
+  Phone,
+  Heart,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -26,9 +28,8 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 
-import Navbar from "@/components/Navbar";
 import { SiteFooter } from "@/components/layout/SiteFooter";
-import BookSiteVisitDialog from "@/components/marketing/BookSiteVisitDialog";
+import { trackCta } from "@/lib/ctaTracker";
 import ProjectsAdvancedFilters from "@/components/projects/ProjectsAdvancedFilters";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { processImageSrc } from "@/lib/imageUtils";
@@ -56,6 +57,13 @@ import {
   getCommuteHubs,
 } from "@/lib/projectInsights";
 
+const STATUS_STYLES: Record<string, { dot: string; text: string; bg: string }> = {
+  "Ready to Move": { dot: "bg-emerald-500", text: "text-emerald-700", bg: "bg-emerald-50 border-emerald-200/70" },
+  "Under Construction": { dot: "bg-amber-500", text: "text-amber-700", bg: "bg-amber-50 border-amber-200/70" },
+  "New Launch": { dot: "bg-blue-500", text: "text-blue-700", bg: "bg-blue-50 border-blue-200/70" },
+  "Upcoming": { dot: "bg-slate-400", text: "text-slate-600", bg: "bg-slate-50 border-slate-200/70" },
+};
+
 function normalizeTypeFilter(value?: string | null) {
   const normalized = String(value || "").trim().toLowerCase();
 
@@ -69,6 +77,13 @@ function normalizeTypeFilter(value?: string | null) {
 function normalizeSignal(value?: string | null) {
   return String(value || "").trim().toLowerCase();
 }
+
+const ALLOWED_STATUS_FILTERS = new Set([
+  "all",
+  "Under Construction",
+  "New Launch",
+  "Upcoming",
+]);
 
 function addSignalWeight(map: Map<string, number>, rawKey: string, weight: number) {
   const key = normalizeSignal(rawKey);
@@ -104,7 +119,7 @@ export default function Projects() {
   const [selectedMapProjectId, setSelectedMapProjectId] = useState("");
 
   const { addToCompare, removeFromCompare, isInCompare, compareList } = useCompare();
-  const { shortlistIds } = useShortlist();
+  const { shortlistIds, isShortlisted, toggleShortlist } = useShortlist();
 
   const [params, setSearchParams] = useSearchParams();
 
@@ -126,15 +141,17 @@ export default function Projects() {
     if (areaParam) setActiveArea(areaParam);
     if (typeParam) setActiveType(normalizeTypeFilter(typeParam) || "all");
     if (bhkParam) setActiveBhk(bhkParam);
-    if (statusParam) setActiveStatus(statusParam);
+    if (statusParam && ALLOWED_STATUS_FILTERS.has(statusParam)) setActiveStatus(statusParam);
     if (searchParam) setSearchQuery(searchParam);
     if (possessionParam) setActivePossession(possessionParam);
     if (developerParam) setActiveDeveloper(developerParam);
 
-    const parsedMin = Number(priceMinParam);
-    const parsedMax = Number(priceMaxParam);
+    const hasPriceMinParam = priceMinParam !== null && String(priceMinParam).trim() !== "";
+    const hasPriceMaxParam = priceMaxParam !== null && String(priceMaxParam).trim() !== "";
+    const parsedMin = hasPriceMinParam ? Number(priceMinParam) : NaN;
+    const parsedMax = hasPriceMaxParam ? Number(priceMaxParam) : NaN;
 
-    if (Number.isFinite(parsedMin) || Number.isFinite(parsedMax)) {
+    if (hasPriceMinParam || hasPriceMaxParam) {
       setPriceRange([
         Number.isFinite(parsedMin) ? Math.max(0, Math.min(500, parsedMin)) : 0,
         Number.isFinite(parsedMax) ? Math.max(0, Math.min(500, parsedMax)) : 500,
@@ -187,6 +204,9 @@ export default function Projects() {
       setFetchError("");
       try {
         const data = await getProjects();
+        if (import.meta.env.DEV) {
+          console.log("[Propz Realty] GET /projects resolved, count:", Array.isArray(data) ? data.length : 0);
+        }
         if (data && data.length > 0) {
           setProjects(data);
           setFetchError("");
@@ -199,9 +219,10 @@ export default function Projects() {
       } catch (error) {
         console.error("Error fetching projects:", error);
         setProjects(staticProjects as Project[]);
-        setFetchError(
-          "Could not load projects. Start the API (`cd server && npm start`), then run the client (`cd client && npm run dev`) and open http://127.0.0.1:8080 — or set VITE_API_URL to your API base (no /api suffix).",
-        );
+        const hint = import.meta.env.DEV
+          ? "Start the API (`cd server && npm start`), use the Vite dev server, or set VITE_API_URL in `.env.local`."
+          : "Confirm the API is up and `VITE_API_URL` in the production build points to your API (e.g. https://api.propzrealty.in), then redeploy.";
+        setFetchError(`Could not load projects. ${hint}`);
       } finally {
         setLoading(false);
       }
@@ -211,9 +232,10 @@ export default function Projects() {
 
   useEffect(() => {
     applySeo({
-      title: "Projects in Bengaluru | Propz Platform",
+      title: "Projects in Bengaluru | Propz Realty Platform",
       description: "Browse apartments, villas, and plots across Bengaluru with detailed pricing, configurations, and possession timelines.",
       keywords: ["Bangalore projects", "villa projects", "apartment listings", "property comparison"],
+      canonicalUrl: "https://propzrealty.in/projects",
     });
   }, []);
 
@@ -556,7 +578,6 @@ export default function Projects() {
 
   const statusFilters = [
     "all",
-    "Ready to Move",
     "Under Construction",
     "New Launch",
     "Upcoming",
@@ -629,7 +650,6 @@ export default function Projects() {
   return (
     <div className="min-h-screen bg-mesh">
       <div className="relative border-b border-border/40 bg-[linear-gradient(135deg,hsl(var(--foreground)/0.08)_0%,transparent_45%),radial-gradient(ellipse_80%_80%_at_100%_-20%,hsl(var(--primary)/0.12),transparent)]">
-        <Navbar />
         <div className="container relative pb-12 pt-6 md:pb-16 md:pt-10">
           {fetchError ? (
             <div
@@ -651,7 +671,19 @@ export default function Projects() {
                 : `${filteredWithCommute.length} of ${projects.length} projects match your filters. Use the filters on the left (or tap Filters on your phone). Use the chat button to search in your own words.`}
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-3">
-              <BookSiteVisitDialog />
+              <Button
+                asChild
+                size="lg"
+                className="rounded-2xl bg-[hsl(4_98%_22%)] text-[hsl(39_51%_91%)] hover:bg-[hsl(4_98%_18%)]"
+              >
+                <a
+                  href="tel:8951615151"
+                  onClick={() => trackCta({ ctaType: "call", project: "Projects hero" })}
+                >
+                  <Phone className="mr-2 h-5 w-5" />
+                  Call now
+                </a>
+              </Button>
             </div>
           </div>
 
@@ -728,7 +760,9 @@ export default function Projects() {
 
       <div className="container py-10 pb-28 md:pb-10">
         <div className="mb-10 grid gap-8 lg:grid-cols-[minmax(320px,380px)_1fr] lg:items-start lg:gap-12">
-          <aside className="hidden lg:block">{filtersPanel()}</aside>
+          <aside className="hidden lg:sticky lg:top-24 lg:block lg:max-h-[calc(100vh-7rem)] lg:self-start lg:overflow-y-auto">
+            {filtersPanel()}
+          </aside>
 
           <div className="min-w-0">
         {/* Saved Searches — compact inline row */}
@@ -1046,6 +1080,7 @@ export default function Projects() {
               {filteredWithCommute.map((project) => {
                 const id = String(project.id || project._id || "");
                 const isRecommended = recommendedProjectIds.has(id);
+                const status = STATUS_STYLES[project.status] ?? STATUS_STYLES["Upcoming"];
                 return (
                   <article
                     key={project.id}
@@ -1061,38 +1096,94 @@ export default function Projects() {
                           src={processImageSrc(project.image)}
                           alt={project.imageAlt || project.name}
                           className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
+                          loading="lazy"
+                          decoding="async"
                         />
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-transparent" />
-                        <div className="absolute left-3 top-3 flex flex-wrap gap-2">
+                      </div>
+                    </Link>
+
+                    <div className="border-t border-border/40 bg-card/95 p-5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${status.bg} ${status.text}`}>
+                          <span className={`h-1.5 w-1.5 rounded-full ${status.dot}`} />
+                          {project.status}
+                        </span>
+                        <div className="flex items-center gap-2">
                           {isRecommended ? (
                             <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/60 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-700">
                               <Sparkles className="h-3 w-3" /> Recommended
                             </span>
                           ) : null}
-                          <span className="rounded-full bg-white/95 px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-foreground shadow-sm">
-                            {project.status}
+                          <span className="rounded-full border border-border/70 bg-muted/30 px-2.5 py-1 text-[11px] font-semibold capitalize text-foreground">
+                            {project.type}
                           </span>
                         </div>
-                        <div className="absolute bottom-0 left-0 right-0 p-5 text-white">
-                          <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-white/80">{project.developer}</p>
-                          <h3 className="mt-2 line-clamp-1 font-display text-lg font-bold leading-tight">{project.name}</h3>
-                          <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-white/90">
-                            <span className="inline-flex items-center gap-1.5">
-                              <MapPin className="h-3.5 w-3.5 shrink-0 text-primary-foreground/90" />
-                              {project.location}
-                            </span>
-                            <span className="inline-flex items-center gap-1.5">
-                              <Building className="h-3.5 w-3.5 shrink-0" />
-                              {project.sizes}
-                            </span>
-                          </div>
-                        </div>
                       </div>
-                    </Link>
-                    <div className="border-t border-border/40 bg-card/95 p-5">
-                      <div>
+                      <p className="mt-2 truncate text-[11px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">{project.developer}</p>
+
+                      <h3 className="mt-3 line-clamp-1 font-display text-lg font-bold leading-tight text-foreground">{project.name}</h3>
+
+                      <div className="mt-2.5 flex items-center gap-3 text-[13px] text-muted-foreground">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <MapPin className="h-3.5 w-3.5 shrink-0 text-primary/70" />
+                          <span className="line-clamp-1">{project.location}</span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          <Building className="h-3.5 w-3.5 text-primary/70" />
+                          {project.sizes}
+                        </span>
+                      </div>
+
+                      <div className="my-4 border-t border-border/40" />
+
+                      <div className="flex items-end justify-between">
+                        <div>
                         <p className="text-[11px] uppercase tracking-[0.08em] text-muted-foreground">Starting from</p>
                         <p className="mt-0.5 font-display text-xl font-bold text-primary">{project.priceRange}</p>
+                        </div>
+                        <span className="rounded-full bg-muted px-3 py-1 text-[12px] font-medium text-muted-foreground">{project.pricePerSqft}</span>
+                      </div>
+
+                      <div className="mt-4 grid grid-cols-3 gap-2">
+                        <Link
+                          to={getProjectUrl(project)}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl bg-foreground px-1 py-2.5 text-center text-[11px] font-semibold leading-tight text-background transition hover:bg-foreground/90 sm:gap-1.5 sm:px-2 sm:text-sm"
+                        >
+                          View <ArrowUpRight className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isInCompare(project.id) ? removeFromCompare(project.id) : addToCompare(project)
+                          }
+                          className={cn(
+                            "inline-flex flex-col items-center justify-center gap-0.5 rounded-xl border px-1 py-2 text-[11px] font-semibold leading-tight transition-colors sm:flex-row sm:gap-1 sm:py-2.5 sm:text-sm",
+                            isInCompare(project.id)
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-border/80 bg-background hover:border-primary/50",
+                          )}
+                        >
+                          <GitCompareArrows className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                          <span>{isInCompare(project.id) ? "Added" : "Compare"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void toggleShortlist(project.id)}
+                          className={cn(
+                            "inline-flex flex-col items-center justify-center gap-0.5 rounded-xl border px-1 py-2 text-[11px] font-semibold leading-tight transition-colors sm:flex-row sm:gap-1 sm:py-2.5 sm:text-sm",
+                            isShortlisted(project.id)
+                              ? "border-primary bg-primary/10 text-primary"
+                              : "border-border/80 bg-background hover:border-primary/50",
+                          )}
+                        >
+                          <Heart
+                            className={cn(
+                              "h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4",
+                              isShortlisted(project.id) && "fill-primary text-primary",
+                            )}
+                          />
+                          <span className="max-w-[4.5rem] truncate sm:max-w-none">{isShortlisted(project.id) ? "Saved" : "Shortlist"}</span>
+                        </button>
                       </div>
                     </div>
                   </article>
@@ -1147,10 +1238,11 @@ export default function Projects() {
             </aside>
           </div>
         ) : (
-          <div className="mt-10 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-10 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-2">
             {filteredWithCommute.map((project) => {
               const id = String(project.id || project._id || "");
               const isRecommended = recommendedProjectIds.has(id);
+              const status = STATUS_STYLES[project.status] ?? STATUS_STYLES["Upcoming"];
               return (
                 <article
                   key={project.id}
@@ -1162,56 +1254,61 @@ export default function Projects() {
                         src={processImageSrc(project.image)}
                         alt={project.imageAlt || project.name}
                         className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
+                        loading="lazy"
+                        decoding="async"
                       />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-transparent" />
-                      <div className="absolute left-3 top-3 flex flex-wrap gap-2">
+                    </div>
+                  </Link>
+                  <div className="border-t border-border/40 bg-card/95 p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${status.bg} ${status.text}`}>
+                        <span className={`h-1.5 w-1.5 rounded-full ${status.dot}`} />
+                        {project.status}
+                      </span>
+                      <div className="flex items-center gap-2">
                         {isRecommended ? (
                           <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/60 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-700">
                             <Sparkles className="h-3 w-3" /> Recommended
                           </span>
                         ) : null}
-                        <span className="rounded-full bg-white/95 px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-foreground shadow-sm">
-                          {project.status}
-                        </span>
-                        <span className="rounded-full border border-white/40 bg-white/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-white backdrop-blur-md">
+                        <span className="rounded-full border border-border/70 bg-muted/30 px-2.5 py-1 text-[11px] font-semibold capitalize text-foreground">
                           {project.type}
                         </span>
                       </div>
-                      <div className="absolute bottom-0 left-0 right-0 p-5 text-white">
-                        <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-white/80">{project.developer}</p>
-                        <h3 className="mt-2 line-clamp-1 font-display text-lg font-bold leading-tight">{project.name}</h3>
-                        <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-white/90">
-                          <span className="inline-flex items-center gap-1.5">
-                            <MapPin className="h-3.5 w-3.5 shrink-0 text-primary-foreground/90" />
-                            {project.location}
-                          </span>
-                          <span className="inline-flex items-center gap-1.5">
-                            <Building className="h-3.5 w-3.5 shrink-0" />
-                            {project.sizes}
-                          </span>
-                        </div>
-                      </div>
                     </div>
-                    <div className="absolute bottom-3 left-3 flex flex-wrap gap-1.5">
-                      {commuteHub !== "all" ? (
-                        <span className="rounded-full bg-black/55 px-2.5 py-1 text-[10px] font-semibold text-white">
-                          Peak ~{estimateCommuteMinutes(project, commuteHub).peak}m
+                    <p className="mt-2 truncate text-[11px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">{project.developer}</p>
+                    <h3 className="mt-3 line-clamp-1 font-display text-lg font-bold leading-tight text-foreground">{project.name}</h3>
+                    <div className="mt-2.5 flex items-center gap-3 text-[13px] text-muted-foreground">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <MapPin className="h-3.5 w-3.5 shrink-0 text-primary/70" />
+                        <span className="line-clamp-1">{project.location}</span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        <Building className="h-3.5 w-3.5 text-primary/70" />
+                        {project.sizes}
+                      </span>
+                    </div>
+                    {commuteHub !== "all" ? (
+                      <div className="mt-2">
+                        <span className="rounded-full bg-primary/10 px-2.5 py-1 text-[10px] font-semibold text-primary">
+                          Peak commute ~{estimateCommuteMinutes(project, commuteHub).peak}m
                         </span>
-                      ) : null}
-                    </div>
-                  </Link>
-                  <div className="border-t border-border/40 bg-card/95 p-5">
-                    <div>
+                      </div>
+                    ) : null}
+                    <div className="my-4 border-t border-border/40" />
+                    <div className="flex items-end justify-between">
+                      <div>
                       <p className="text-[11px] uppercase tracking-[0.08em] text-muted-foreground">Starting from</p>
                       <p className="mt-0.5 font-display text-xl font-bold text-primary">{project.priceRange}</p>
-                      <p className="mt-1 rounded-full bg-muted px-3 py-1 text-[12px] font-medium text-muted-foreground inline-block">{project.pricePerSqft}</p>
+                      </div>
+                      <span className="rounded-full bg-muted px-3 py-1 text-[12px] font-medium text-muted-foreground">{project.pricePerSqft}</span>
                     </div>
-                    <div className="mt-4 grid grid-cols-2 gap-2.5">
+                    <div className="mt-4 grid grid-cols-3 gap-2">
                       <Link
                         to={getProjectUrl(project)}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-foreground py-2.5 text-sm font-semibold text-background transition hover:bg-foreground/90"
+                        className="inline-flex items-center justify-center gap-1 rounded-xl bg-foreground px-1 py-2.5 text-center text-[11px] font-semibold leading-tight text-background transition hover:bg-foreground/90 sm:gap-1.5 sm:px-2 sm:text-sm"
                       >
-                        View Details <ArrowUpRight className="h-4 w-4" />
+                        View <ArrowUpRight className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
                       </Link>
                       <button
                         type="button"
@@ -1219,14 +1316,32 @@ export default function Projects() {
                           isInCompare(project.id) ? removeFromCompare(project.id) : addToCompare(project)
                         }
                         className={cn(
-                          "inline-flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-sm font-semibold transition-colors",
+                          "inline-flex flex-col items-center justify-center gap-0.5 rounded-xl border px-1 py-2 text-[11px] font-semibold leading-tight transition-colors sm:flex-row sm:gap-1 sm:py-2.5 sm:text-sm",
                           isInCompare(project.id)
                             ? "border-primary bg-primary text-primary-foreground"
                             : "border-border/80 bg-background hover:border-primary/50",
                         )}
                       >
-                        <GitCompareArrows className="h-4 w-4" />
-                        {isInCompare(project.id) ? "In compare" : "Compare"}
+                        <GitCompareArrows className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                        <span>{isInCompare(project.id) ? "Added" : "Compare"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void toggleShortlist(project.id)}
+                        className={cn(
+                          "inline-flex flex-col items-center justify-center gap-0.5 rounded-xl border px-1 py-2 text-[11px] font-semibold leading-tight transition-colors sm:flex-row sm:gap-1 sm:py-2.5 sm:text-sm",
+                          isShortlisted(project.id)
+                            ? "border-primary bg-primary/10 text-primary"
+                            : "border-border/80 bg-background hover:border-primary/50",
+                        )}
+                      >
+                        <Heart
+                          className={cn(
+                            "h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4",
+                            isShortlisted(project.id) && "fill-primary text-primary",
+                          )}
+                        />
+                        <span className="max-w-[4.5rem] truncate sm:max-w-none">{isShortlisted(project.id) ? "Saved" : "Shortlist"}</span>
                       </button>
                     </div>
                   </div>

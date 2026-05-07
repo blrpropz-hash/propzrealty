@@ -1,4 +1,4 @@
-# Deploy Propz: `propzrealty.com` + `api.propzrealty.com`
+# Deploy Propz: `propzrealty.in` + `api.propzrealty.in`
 
 ## Why projects / OTP / admin were “not working”
 
@@ -14,7 +14,7 @@
 
 ---
 
-## 1. Server (`api.propzrealty.com`)
+## 1. Server (`api.propzrealty.in`)
 
 Environment variables (e.g. `server/.env` on the VPS):
 
@@ -24,7 +24,7 @@ Environment variables (e.g. `server/.env` on the VPS):
 | `PORT` | `5000` |
 | `MONGO_URI` | `mongodb+srv://...` |
 | `JWT_SECRET` | 32+ random chars |
-| `CORS_ORIGIN` | `https://propzrealty.com,https://www.propzrealty.com` |
+| `CORS_ORIGIN` | `https://propzrealty.in,https://www.propzrealty.in` |
 | `TRUST_PROXY` | `1` (behind Nginx) |
 | `FIREBASE_*` | Firebase Admin (for OTP verify) |
 | `ALLOW_DEV_OTP` | `false` |
@@ -42,14 +42,14 @@ pm2 save
 Point **DNS** `A` record for `api` to your VPS IP.  
 Use Nginx + Certbot (see `deploy/nginx.propzrealty.example.conf`) to terminate TLS and proxy to `127.0.0.1:5000`.
 
-**Health check:** `https://api.propzrealty.com/api/health`  
-**DB check:** `https://api.propzrealty.com/api/status`
+**Health check:** `https://api.propzrealty.in/api/health`  
+**DB check:** `https://api.propzrealty.in/api/status`
 
 ---
 
-## 2. Frontend (`propzrealty.com`)
+## 2. Frontend (`propzrealty.in`)
 
-1. Edit **`client/.env.production`** if your API host is not `https://api.propzrealty.com` (no trailing slash).
+1. Edit **`client/.env.production`** if your API host is not `https://api.propzrealty.in` (no trailing slash).
 
 2. Build:
 
@@ -61,13 +61,13 @@ Use Nginx + Certbot (see `deploy/nginx.propzrealty.example.conf`) to terminate T
 
 3. Upload **`client/dist`** contents to your web root (or `root` in Nginx).
 
-4. **Firebase console** → Authentication → Settings → **Authorized domains**: add `propzrealty.com` and `www.propzrealty.com`.
+4. **Firebase console** → Authentication → Settings → **Authorized domains**: add `propzrealty.in` and `www.propzrealty.in`.
 
 ---
 
 ## 3. Admin panel
 
-- URL: `https://propzrealty.com/admin/login`  
+- URL: `https://propzrealty.in/admin/login`  
 - Uses the same `VITE_API_URL` as the rest of the SPA (no extra config).  
 - **Admin** users sign in with **email + password** (backend allows admin password login in production).
 
@@ -95,7 +95,7 @@ Then in **Admin → Projects**, ensure listings are **published** and not stuck 
 
 ## 6. Quick verification checklist
 
-- [ ] `curl -sS https://api.propzrealty.com/api/health` → JSON OK  
-- [ ] `curl -sS "https://api.propzrealty.com/api/projects?page=1&limit=5"` → data or `[]`  
-- [ ] Browser network tab on `propzrealty.com`: XHR goes to **`api.propzrealty.com`**, not 404 on the static host  
+- [ ] `curl -sS https://api.propzrealty.in/api/health` → JSON OK  
+- [ ] `curl -sS "https://api.propzrealty.in/api/projects?page=1&limit=5"` → data or `[]`  
+- [ ] Browser network tab on `propzrealty.in`: XHR goes to **`api.propzrealty.in`**, not 404 on the static host  
 - [ ] OTP login completes after Firebase domains are added  

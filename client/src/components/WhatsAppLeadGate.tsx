@@ -1,11 +1,15 @@
-import { useState } from "react";
-import { Loader2, MessageCircle, Phone, User, X } from "lucide-react";
+import { useState, useRef, useEffect } from "react";
+import { Loader2, MessageCircle, Phone, User, X, RotateCcw } from "lucide-react";
 import { requestOtp, verifyOtp } from "@/services/otpService";
 import { submitLead } from "@/services/leadService";
 import { isOtpBypassEnabled } from "@/lib/featureFlags";
 import { formatMarketingContinueError } from "@/lib/marketingFormErrors";
+import { trackCta } from "@/lib/ctaTracker";
+import { getStoredUser, getAuthChangeEventName, isSiteUserLoggedIn } from "@/services/authService";
 
 type Step = "form" | "otp";
+
+const RESEND_COOLDOWN_SECONDS = 30;
 
 type WhatsAppLeadGateProps = {
   isOpen: boolean;
@@ -29,6 +33,70 @@ export default function WhatsAppLeadGate({
   const [loading, setLoading] = useState(false);
   const [step, setStep] = useState<Step>("form");
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [resendCountdown, setResendCountdown] = useState(0);
+  const resendTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [skipOtpForLoggedInCustomer, setSkipOtpForLoggedInCustomer] = useState(false);
+
+  // Sync auth state
+  useEffect(() => {
+    const syncAuth = () => {
+      const valid = isSiteUserLoggedIn();
+      const user = getStoredUser();
+      setSkipOtpForLoggedInCustomer(valid);
+      if (valid && user) {
+        setName((prev) => prev || user.name);
+        setPhone((prev) => prev || user.phone.replace(/\D/g, "").slice(0, 10));
+      }
+    };
+    syncAuth();
+    window.addEventListener("storage", syncAuth);
+    window.addEventListener(getAuthChangeEventName(), syncAuth);
+    return () => {
+      window.removeEventListener("storage", syncAuth);
+      window.removeEventListener(getAuthChangeEventName(), syncAuth);
+    };
+  }, []);
+
+  // When logged in and modal opens — skip the form entirely, open WhatsApp directly
+  useEffect(() => {
+    if (!isOpen || !skipOtpForLoggedInCustomer) return;
+    const user = getStoredUser();
+    if (!user) return;
+
+    const userName = user.name;
+    const userPhone = user.phone.replace(/\D/g, "").slice(0, 10);
+
+    submitLead({
+      name: userName,
+      phone: userPhone,
+      source: "WhatsApp",
+      projectInterested,
+      location,
+    }).catch(() => {});
+
+    window.open(whatsappUrl, "_blank", "noopener,noreferrer");
+    onClose();
+  }, [isOpen, skipOtpForLoggedInCustomer]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const startResendCountdown = () => {
+    setResendCountdown(RESEND_COOLDOWN_SECONDS);
+    if (resendTimerRef.current) clearInterval(resendTimerRef.current);
+    resendTimerRef.current = setInterval(() => {
+      setResendCountdown((prev) => {
+        if (prev <= 1) {
+          clearInterval(resendTimerRef.current!);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (resendTimerRef.current) clearInterval(resendTimerRef.current);
+    };
+  }, []);
 
   if (!isOpen) {
     return null;
@@ -42,6 +110,8 @@ export default function WhatsAppLeadGate({
     setStep("form");
     setLoading(false);
     setErrors({});
+    setResendCountdown(0);
+    if (resendTimerRef.current) clearInterval(resendTimerRef.current);
     onClose();
   };
 
@@ -62,15 +132,14 @@ export default function WhatsAppLeadGate({
 
   const handleRequestOtp = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!validateForm()) {
-      return;
-    }
+    if (!validateForm()) return;
 
     setLoading(true);
     setErrors({});
 
     try {
-      if (isOtpBypassEnabled()) {
+      // Already logged in — skip OTP entirely
+      if (skipOtpForLoggedInCustomer || isOtpBypassEnabled()) {
         await submitLead({
           name: name.trim(),
           phone,
@@ -82,12 +151,11 @@ export default function WhatsAppLeadGate({
         resetAndClose();
         return;
       }
-      const { sessionId, devOtp } = await requestOtp(phone);
+      const { sessionId } = await requestOtp(phone);
       setOtpSessionId(sessionId);
+      setOtp("");
       setStep("otp");
-      if (devOtp) {
-        setOtp(devOtp);
-      }
+      startResendCountdown();
     } catch (err) {
       console.error("WhatsAppLeadGate continue:", err);
       setErrors({ form: formatMarketingContinueError(err, isOtpBypassEnabled()) });
@@ -114,7 +182,14 @@ export default function WhatsAppLeadGate({
 
     try {
       await verifyOtp(otpSessionId, otp, name.trim());
+    } catch (otpErr) {
+      console.error("OTP verify error:", otpErr);
+      setErrors({ otp: otpErr instanceof Error ? otpErr.message : "Verification failed. Please try again." });
+      setLoading(false);
+      return;
+    }
 
+    try {
       await submitLead({
         name: name.trim(),
         phone,
@@ -122,11 +197,12 @@ export default function WhatsAppLeadGate({
         projectInterested,
         location,
       });
-
+      trackCta({ ctaType: "whatsapp", project: projectInterested, phone });
       window.open(whatsappUrl, "_blank", "noopener,noreferrer");
       resetAndClose();
-    } catch {
-      setErrors({ otp: "Verification failed. Please try again." });
+    } catch (leadErr) {
+      console.error("Lead submit error:", leadErr);
+      setErrors({ otp: leadErr instanceof Error ? leadErr.message : "Submission failed. Please try again." });
     } finally {
       setLoading(false);
     }
@@ -141,7 +217,7 @@ export default function WhatsAppLeadGate({
           <div>
             <h3 className="text-lg font-bold">Continue to WhatsApp</h3>
             <p className="mt-0.5 text-sm text-muted-foreground">
-              {isOtpBypassEnabled() ? "We’ll save your details and open WhatsApp." : "Verify with OTP to continue"}
+              {(skipOtpForLoggedInCustomer || isOtpBypassEnabled()) ? "We'll save your details and open WhatsApp." : "Verify with OTP to continue"}
             </p>
           </div>
           <button
@@ -200,12 +276,8 @@ export default function WhatsAppLeadGate({
               >
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageCircle className="h-4 w-4" />}
                 {loading
-                  ? isOtpBypassEnabled()
-                    ? "Opening…"
-                    : "Requesting OTP..."
-                  : isOtpBypassEnabled()
-                    ? "Continue to WhatsApp"
-                    : "Continue with OTP"}
+                  ? (skipOtpForLoggedInCustomer || isOtpBypassEnabled()) ? "Opening..." : "Requesting OTP..."
+                  : (skipOtpForLoggedInCustomer || isOtpBypassEnabled()) ? "Continue to WhatsApp" : "Continue with OTP"}
               </button>
             </form>
           ) : (
@@ -217,14 +289,7 @@ export default function WhatsAppLeadGate({
               )}
 
               <div className="rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">
-                {import.meta.env.VITE_USE_DUMMY_OTP === "true" ? (
-                  <>
-                    <span className="font-medium text-foreground">Dev mode:</span> no SMS — use the dummy OTP shown in the field (must match server{" "}
-                    <code className="rounded bg-muted px-1">DEV_DUMMY_OTP</code>).
-                  </>
-                ) : (
-                  "Enter the 6-digit OTP sent to your phone."
-                )}
+                OTP sent to <span className="font-semibold">+91 {phone}</span>. Enter the 6-digit code below.
               </div>
 
               <div>
@@ -234,9 +299,11 @@ export default function WhatsAppLeadGate({
                 <input
                   value={otp}
                   onChange={(event) => setOtp(event.target.value.replace(/\D/g, "").slice(0, 6))}
-                  className="w-full rounded-xl border bg-background px-4 py-3 text-sm"
+                  className="w-full rounded-xl border bg-background px-4 py-3 text-sm tracking-widest"
                   placeholder="6-digit OTP"
                   maxLength={6}
+                  autoFocus
+                  inputMode="numeric"
                 />
               </div>
 
@@ -248,6 +315,41 @@ export default function WhatsAppLeadGate({
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageCircle className="h-4 w-4" />}
                 {loading ? "Verifying..." : "Verify & Open WhatsApp"}
               </button>
+
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <button
+                  type="button"
+                  onClick={() => setStep("form")}
+                  className="underline underline-offset-2 hover:text-foreground"
+                >
+                  Change number
+                </button>
+                {resendCountdown > 0 ? (
+                  <span>Resend in {resendCountdown}s</span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={async () => {
+                      setLoading(true);
+                      setErrors({});
+                      try {
+                        const { sessionId } = await requestOtp(phone);
+                        setOtpSessionId(sessionId);
+                        setOtp("");
+                        startResendCountdown();
+                      } catch (err) {
+                        setErrors({ otp: err instanceof Error ? err.message : "Failed to resend OTP." });
+                      } finally {
+                        setLoading(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 underline underline-offset-2 hover:text-foreground disabled:opacity-50"
+                  >
+                    <RotateCcw className="h-3 w-3" /> Resend OTP
+                  </button>
+                )}
+              </div>
             </form>
           )}
         </div>

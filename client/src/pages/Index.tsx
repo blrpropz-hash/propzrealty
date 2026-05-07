@@ -1,22 +1,23 @@
 import { useState, useMemo, useEffect } from "react";
 import { Link } from "react-router-dom";
-import Navbar from "@/components/Navbar";
 import { SiteFooter } from "@/components/layout/SiteFooter";
 import HeroSection from "@/components/HeroSection";
 import { getProjects, Project } from "@/services/projectService";
 import { projects as staticProjects } from "@/data/projects";
 import { useCompare } from "@/contexts/CompareContext";
 import { useShortlist } from "@/contexts/ShortlistContext";
-import { MapPin, Building2, Home, LandPlot, Heart, GitCompareArrows, ArrowRight, Bookmark, Search, Star, ShieldCheck, Clock3, BadgeCheck, PhoneCall } from "lucide-react";
-import { processImageSrc } from "@/lib/imageUtils";
-import { getProjectUrl } from "@/lib/projectUrl";
-import { applySeo } from "@/lib/seo";
+import { Building2, Home, LandPlot, ArrowRight, Bookmark, Search, Star, ShieldCheck, Clock3, BadgeCheck, PhoneCall } from "lucide-react";
+import FeaturedListingCard from "@/components/FeaturedListingCard";
+import { applyJsonLd, applySeo } from "@/lib/seo";
 import {
   SAVED_SEARCH_CHANGE_EVENT,
   SavedSearchItem,
   loadSavedSearches,
 } from "@/services/savedSearchService";
 import { getAuthChangeEventName } from "@/services/authService";
+
+const INITIAL_VISIBLE_PROJECTS = 10;
+const LOAD_MORE_STEP = 10;
 
 function toSavedSearchLink(search: SavedSearchItem) {
   const query = new URLSearchParams();
@@ -45,6 +46,7 @@ export default function Index() {
   const [projects, setProjects] = useState<Project[]>(staticProjects);
   const [loading, setLoading] = useState(true);
   const [savedSearches, setSavedSearches] = useState<SavedSearchItem[]>([]);
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_PROJECTS);
   const { addToCompare, removeFromCompare, isInCompare } = useCompare();
   const { isShortlisted, toggleShortlist } = useShortlist();
 
@@ -69,10 +71,74 @@ export default function Index() {
 
   useEffect(() => {
     applySeo({
-      title: "Propz Platform | Find New Launch & Ready-to-Move Homes in Bengaluru",
-      description: "Explore verified apartments, villas, and plots in Bengaluru with pricing, amenities, and guided site visits.",
+      title: "Propz Realty | Buy Direct from Developers in Bengaluru",
+      description:
+        "Skip the middleman with Propz Realty, Bengaluru's direct developer-to-buyer platform. Discover verified premium properties straight from the source.",
       keywords: ["Bengaluru real estate", "apartments in Bangalore", "new launch projects", "site visit booking"],
+      canonicalUrl: "https://propzrealty.in/",
     });
+
+    const siteUrl = "https://propzrealty.in";
+    const organizationJsonLd = {
+      "@context": "https://schema.org",
+      "@type": "RealEstateAgent",
+      "@id": `${siteUrl}#organization`,
+      name: "Propz Realty",
+      url: siteUrl,
+      logo: "https://propzrealty.in/assets/propz-logo-CNXhFUNN.png",
+      telephone: "+91-8951615151",
+      areaServed: "Bengaluru",
+      sameAs: ["https://www.instagram.com/propz.blr/"],
+    };
+    const websiteJsonLd = {
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      "@id": `${siteUrl}#website`,
+      url: siteUrl,
+      name: "Propz Realty",
+      inLanguage: "en-IN",
+      publisher: { "@id": `${siteUrl}#organization` },
+    };
+    const faqJsonLd = {
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      mainEntity: [
+        {
+          "@type": "Question",
+          name: "Can I compare multiple properties at once?",
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: "Yes. Add projects to compare and review price, status, configuration, and possession side-by-side.",
+          },
+        },
+        {
+          "@type": "Question",
+          name: "Do you support ready-to-move and new-launch projects?",
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: "Yes, both. Use filters for status to quickly jump between ready inventory and early-stage launches.",
+          },
+        },
+        {
+          "@type": "Question",
+          name: "How do I book a site visit?",
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: "Open any project and use the Book Site Visit action. You can schedule a convenient date and time slot.",
+          },
+        },
+      ],
+    };
+
+    applyJsonLd("home-organization", organizationJsonLd);
+    applyJsonLd("home-website", websiteJsonLd);
+    applyJsonLd("home-faq", faqJsonLd);
+
+    return () => {
+      applyJsonLd("home-organization", null);
+      applyJsonLd("home-website", null);
+      applyJsonLd("home-faq", null);
+    };
   }, []);
 
   useEffect(() => {
@@ -116,6 +182,15 @@ export default function Index() {
     });
   }, [projects, searchQuery, activeType]);
 
+  const visibleProjects = useMemo(
+    () => filteredProjects.slice(0, visibleCount),
+    [filteredProjects, visibleCount],
+  );
+
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_PROJECTS);
+  }, [searchQuery, activeType, projects.length]);
+
   const handleShortlist = (id: string) => {
     void toggleShortlist(id);
   };
@@ -138,13 +213,6 @@ export default function Index() {
     { key: "plot", label: "Plots", icon: LandPlot },
   ];
 
-  const STATUS_STYLES: Record<string, { dot: string; text: string; bg: string }> = {
-    "Ready to Move": { dot: "bg-emerald-500", text: "text-emerald-700", bg: "bg-emerald-50 border-emerald-200/70" },
-    "Under Construction": { dot: "bg-amber-500", text: "text-amber-700", bg: "bg-amber-50 border-amber-200/70" },
-    "New Launch": { dot: "bg-blue-500", text: "text-blue-700", bg: "bg-blue-50 border-blue-200/70" },
-    "Upcoming": { dot: "bg-slate-400", text: "text-slate-600", bg: "bg-slate-50 border-slate-200/70" },
-  };
-
   const readyToMoveCount = projects.filter((p) => p.status === "Ready to Move").length;
   const newLaunchCount = projects.filter((p) => p.status === "New Launch").length;
   const villaCount = projects.filter((p) => p.type === "villa").length;
@@ -152,7 +220,6 @@ export default function Index() {
 
   return (
     <div className="min-h-screen bg-mesh">
-      <Navbar />
       <main>
         <HeroSection onSearch={handleSearch} />
 
@@ -276,86 +343,19 @@ export default function Index() {
             </div>
           ) : filteredProjects.length > 0 ? (
             <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
-              {filteredProjects.map((project, i) => {
-                const status = STATUS_STYLES[project.status] ?? STATUS_STYLES["Upcoming"];
-                return (
-                  <article
-                    key={project.id}
-                    className="group animate-fade-in overflow-hidden rounded-2xl border border-border/50 bg-card shadow-card transition-all duration-300 hover:-translate-y-1.5 hover:border-primary/20 hover:shadow-card-hover"
-                    style={{ animationDelay: `${i * 0.06}s` }}
-                  >
-                    <Link to={getProjectUrl(project)} className="block">
-                      <div className="relative aspect-[16/10] overflow-hidden">
-                        <img
-                          src={processImageSrc(project.image)}
-                          alt={project.imageAlt || project.name}
-                          className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
-                          loading="lazy"
-                        />
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-transparent" />
-                        <span className="absolute right-3 top-3 rounded-full bg-black/35 px-2.5 py-1 text-[11px] font-semibold capitalize text-white backdrop-blur-sm">{project.type}</span>
-                        <button
-                          onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleShortlist(project.id); }}
-                          className={`absolute bottom-3 right-3 flex h-9 w-9 items-center justify-center rounded-full border-2 transition-all active:scale-90 ${
-                            isShortlisted(project.id)
-                              ? "border-primary bg-primary text-white"
-                              : "border-white/40 bg-black/30 text-white backdrop-blur-sm hover:bg-white hover:text-primary hover:border-white"
-                          }`}
-                        >
-                          <Heart className={`h-4 w-4 ${isShortlisted(project.id) ? "fill-current" : ""}`} strokeWidth={2} />
-                        </button>
-                      </div>
-                      <div className="p-5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${status.bg} ${status.text}`}>
-                            <span className={`h-1.5 w-1.5 rounded-full ${status.dot}`} />
-                            {project.status}
-                          </span>
-                          <p className="truncate text-[11px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">{project.developer}</p>
-                        </div>
-                        <h3 className="mt-3 line-clamp-1 font-display text-lg font-bold leading-tight text-foreground">{project.name}</h3>
-                        <div className="mt-2.5 flex items-center gap-3 text-[13px] text-muted-foreground">
-                          <span className="flex min-w-0 items-center gap-1.5">
-                            <MapPin className="h-3.5 w-3.5 shrink-0 text-primary/70" />
-                            <span className="line-clamp-1">{project.location}</span>
-                          </span>
-                          <span className="flex shrink-0 items-center gap-1.5">
-                            <Building2 className="h-3.5 w-3.5 text-primary/70" />
-                            {project.sizes}
-                          </span>
-                        </div>
-                        <div className="my-4 border-t border-border/40" />
-                        <div className="flex items-end justify-between">
-                          <div>
-                            <p className="text-[11px] uppercase tracking-[0.08em] text-muted-foreground">Starting from</p>
-                            <p className="mt-0.5 font-display text-xl font-bold text-primary">{project.priceRange}</p>
-                          </div>
-                          <span className="rounded-full bg-muted px-3 py-1 text-[12px] font-medium text-muted-foreground">{project.pricePerSqft}</span>
-                        </div>
-                      </div>
-                    </Link>
-                    <div className="grid grid-cols-2 gap-2.5 px-5 pb-5">
-                      <Link
-                        to={getProjectUrl(project)}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-foreground py-2.5 text-sm font-semibold text-background transition-all hover:bg-foreground/90"
-                      >
-                        View Details <ArrowRight className="h-4 w-4" />
-                      </Link>
-                      <button
-                        onClick={() => isInCompare(project.id) ? removeFromCompare(project.id) : addToCompare(project)}
-                        className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-sm font-semibold transition-all ${
-                          isInCompare(project.id)
-                            ? "bg-primary text-white"
-                            : "border border-border/60 text-foreground hover:border-primary/40 hover:text-primary"
-                        }`}
-                      >
-                        <GitCompareArrows className="h-4 w-4" />
-                        {isInCompare(project.id) ? "Added" : "Compare"}
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
+              {visibleProjects.map((project, i) => (
+                <FeaturedListingCard
+                  key={project.id}
+                  project={project}
+                  listIndex={i}
+                  isShortlisted={isShortlisted(project.id)}
+                  onShortlist={handleShortlist}
+                  isInCompare={isInCompare(project.id)}
+                  onToggleCompare={(proj) =>
+                    isInCompare(proj.id) ? removeFromCompare(proj.id) : addToCompare(proj)
+                  }
+                />
+              ))}
             </div>
           ) : (
             <div className="flex flex-col items-center rounded-2xl border border-border/50 bg-card py-24 text-center">
@@ -381,6 +381,18 @@ export default function Index() {
               </div>
             </div>
           )}
+
+          {!loading && filteredProjects.length > visibleProjects.length ? (
+            <div className="mt-8 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setVisibleCount((prev) => prev + LOAD_MORE_STEP)}
+                className="rounded-full border border-border/60 bg-background px-6 py-2.5 text-sm font-semibold text-foreground transition-all hover:border-primary/40 hover:text-primary"
+              >
+                Load more
+              </button>
+            </div>
+          ) : null}
 
           <div className="mt-8 text-center md:hidden">
             <Link to="/projects" className="inline-flex items-center gap-1.5 rounded-full bg-primary px-6 py-3 text-sm font-bold text-white shadow-sm transition-all hover:bg-primary/90">
@@ -488,7 +500,7 @@ export default function Index() {
                   to="/why-propz"
                   className="inline-flex items-center justify-center gap-2 rounded-xl border border-border/60 bg-white/55 px-4 py-2.5 text-sm font-semibold text-foreground transition-colors hover:border-primary/40 hover:text-primary"
                 >
-                  Why Propz
+                  Why Propz Realty
                 </Link>
                 <Link
                   to="/login"

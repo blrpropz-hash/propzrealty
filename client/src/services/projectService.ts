@@ -1,18 +1,4 @@
-import axios from "axios";
-import { getApiBaseUrl } from "@/lib/apiBase";
-
-const api = axios.create({
-  baseURL: getApiBaseUrl(),
-});
-
-api.interceptors.request.use((config) => {
-  const token = localStorage.getItem("token");
-  if (token) {
-    config.headers = config.headers || {};
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
-});
+import { apiClient } from "@/lib/apiClient";
 
 export interface Project {
   id?: string; // frontend expects `id` in several places
@@ -22,6 +8,7 @@ export interface Project {
   developer?: string; // frontend compatibility
   builder?: string;   // backend field
   location?: string;
+  locationLink?: string;
   area?: string;
   type?: string;
   status?: string;
@@ -42,6 +29,7 @@ export interface Project {
   seoTitle?: string;
   seoDescription?: string;
   seoKeywords?: string[];
+  favicon?: string;
   images?: string[];
   unitConfigs?: { type: string; size: string; price: string }[];
   virtualTour?: string;
@@ -52,11 +40,12 @@ export interface Project {
   createdAt?: string;
   approvalStatus?: "draft" | "approved" | "rejected";
   isPublished?: boolean;
-  developerId?: {
+  developerId?: string | {
     _id?: string;
     name?: string;
     phone?: string;
     email?: string;
+    username?: string;
   };
   createdBy?: "admin" | "developer" | "system";
 }
@@ -87,7 +76,7 @@ const normalizeProject = (p: Project): Project => {
 };
 
 /**
- * Admin mutations often return `{ message, data: project }`. GET /api/project/:id returns the document directly.
+ * Admin mutations often return `{ message, data: project }`. GET `/project/:id` returns the document directly.
  */
 const unwrapProjectPayload = (raw: unknown): Project => {
   if (raw && typeof raw === "object" && "data" in raw) {
@@ -131,7 +120,7 @@ export const getProjects = async (params?: ProjectListQuery) => {
       q.set("limit", String(CATALOG_PAGE_SIZE));
     }
     const query = q.toString();
-    const res = await api.get(query ? `/api/projects?${query}` : "/api/projects");
+    const res = await apiClient.get(query ? `/projects?${query}` : "/projects");
     return res.data;
   };
 
@@ -170,17 +159,25 @@ export const getProjects = async (params?: ProjectListQuery) => {
     return first.projects.map(normalizeProject);
   }
 
+  const maybeArray = first && typeof first === "object" ? (first as { results?: unknown; items?: unknown }) : null;
+  if (maybeArray && Array.isArray(maybeArray.results)) {
+    return (maybeArray.results as Project[]).map(normalizeProject);
+  }
+  if (maybeArray && Array.isArray(maybeArray.items)) {
+    return (maybeArray.items as Project[]).map(normalizeProject);
+  }
+
   return [];
 };
 
 export const getProjectById = async (id: string) => {
-  const res = await api.get(`/api/project/${id}`);
+  const res = await apiClient.get(`/project/${id}`);
   return unwrapProjectPayload(res.data);
 };
 
 /** Admin: load any project (draft / unpublished) by id or slug. Public getProjectById only returns live listings. */
 export const getAdminProjectById = async (id: string) => {
-  const res = await api.get(`/api/admin/project/${id}`);
+  const res = await apiClient.get(`/admin/project/${id}`);
   return unwrapProjectPayload(res.data);
 };
 
@@ -201,7 +198,7 @@ export const getAdminProjects = async (
   if (workflowStatus) query.append("workflowStatus", workflowStatus);
   if (developerId) query.append("developerId", developerId);
 
-  const res = await api.get(`/api/admin/projects?${query.toString()}`);
+  const res = await apiClient.get(`/admin/projects?${query.toString()}`);
   const body = res.data;
   if (body && Array.isArray(body.data)) {
     return { ...body, data: body.data.map(normalizeProject) };
@@ -210,22 +207,38 @@ export const getAdminProjects = async (
 };
 
 export const createProject = async (payload: Partial<Project>) => {
-  const res = await api.post("/api/admin/project", payload);
+  const res = await apiClient.post("/admin/project", payload);
   return unwrapProjectPayload(res.data);
 };
 
 export const updateProject = async (id: string, payload: Partial<Project>) => {
-  const res = await api.put(`/api/admin/project/${id}`, payload);
+  const res = await apiClient.put(`/admin/project/${id}`, payload);
   return unwrapProjectPayload(res.data);
 };
 
 /** Admin: mark project published (live on site). */
 export const publishProject = async (id: string, remarks?: string) => {
-  const res = await api.post(`/api/admin/project/${id}/publish`, remarks !== undefined ? { remarks } : {});
+  const res = await apiClient.post(`/admin/project/${id}/publish`, remarks !== undefined ? { remarks } : {});
+  return unwrapProjectPayload(res.data);
+};
+
+export const rejectProject = async (id: string, remarks?: string) => {
+  const res = await apiClient.post(`/admin/project/${id}/reject`, remarks !== undefined ? { remarks } : {});
+  return unwrapProjectPayload(res.data);
+};
+
+export const draftProject = async (id: string, remarks?: string) => {
+  const res = await apiClient.post(`/admin/project/${id}/draft`, remarks !== undefined ? { remarks } : {});
+  return unwrapProjectPayload(res.data);
+};
+
+/** Hide listing from public site without forcing draft/rejected workflow. */
+export const unpublishProject = async (id: string, remarks?: string) => {
+  const res = await apiClient.post(`/admin/project/${id}/unpublish`, remarks !== undefined ? { remarks } : {});
   return unwrapProjectPayload(res.data);
 };
 
 export const deleteProject = async (id: string) => {
-  const res = await api.delete(`/api/admin/project/${id}`);
+  const res = await apiClient.delete(`/admin/project/${id}`);
   return res.data;
 };

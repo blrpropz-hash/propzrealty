@@ -1,20 +1,6 @@
-import axios from "axios";
-import { getApiBaseUrl } from "@/lib/apiBase";
+import { apiClient } from "@/lib/apiClient";
 
-const API_BASE = getApiBaseUrl();
-
-const api = axios.create({
-  baseURL: API_BASE,
-});
-
-api.interceptors.request.use((config) => {
-  const token = localStorage.getItem("token");
-  if (token) {
-    config.headers = config.headers || {};
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
-});
+const api = apiClient;
 
 export interface SiteVisit {
   id?: string;
@@ -36,7 +22,7 @@ const normalizeSiteVisit = (sv: SiteVisit): SiteVisit => {
 };
 
 export const getUserSiteVisitsByDate = async (date: string): Promise<SiteVisit[]> => {
-  const res = await api.get(`/api/site-visits?date=${date}`);
+  const res = await api.get(`/site-visits?date=${date}`);
   const data = res.data;
   return Array.isArray(data) ? data.map(normalizeSiteVisit) : [];
 };

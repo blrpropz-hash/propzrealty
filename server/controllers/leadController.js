@@ -3,6 +3,7 @@ const Lead = require('../models/Lead');
 const User = require('../models/User');
 const Project = require('../models/Project');
 const { logUserActivity } = require('../utils/activityLogger');
+const { appendWhyPropzSheet, appendWhatsAppSheet, isWhyPropzLead } = require('../utils/googleSheets');
 
 /** Canonical pipeline (API + new records). Legacy DB values normalized in serializeLead. */
 const STATUS_VALUES = [
@@ -16,6 +17,7 @@ const STATUS_VALUES = [
 const SOURCE_VALUES = [
   'Chatbot',
   'Site Visit',
+  'shortlist_booking',
   'Form',
   'WhatsApp',
   'Phone Call',
@@ -87,6 +89,15 @@ const createActivityEntry = (message, createdBy, type = 'update') => ({
 
 const sanitizeNote = (note) => String(note || '').trim();
 const normalizePhone = (raw) => String(raw || '').replace(/\D/g, '').slice(-10);
+const collectUnknownKeys = (input, allowedKeys = []) =>
+  Object.keys(input || {}).filter((key) => !allowedKeys.includes(key));
+const normalizeStringArray = (value) => {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => String(item || '').trim())
+    .filter(Boolean)
+    .slice(0, 50);
+};
 
 const normalizeFollowUpDate = (value) => {
   if (value === null || value === undefined || value === '') {
@@ -105,6 +116,9 @@ const parsePagination = (query) => {
   return { page, limit, skip };
 };
 
+/** Escape special regex characters to prevent ReDoS from untrusted query strings. */
+const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 const buildLeadFilter = (query) => {
   const filter = {};
 
@@ -122,16 +136,19 @@ const buildLeadFilter = (query) => {
   }
 
   if (query.phone) {
-    filter.phone = { $regex: query.phone, $options: 'i' };
+    filter.phone = { $regex: escapeRegex(String(query.phone).slice(0, 20)), $options: 'i' };
   }
 
   if (query.location) {
-    filter.location = { $regex: query.location, $options: 'i' };
+    filter.location = { $regex: escapeRegex(String(query.location).slice(0, 80)), $options: 'i' };
   }
 
   const projectSearch = query.projectInterested || query.project;
   if (projectSearch && String(projectSearch).trim()) {
-    filter.projectInterested = { $regex: String(projectSearch).trim(), $options: 'i' };
+    filter.projectInterested = {
+      $regex: escapeRegex(String(projectSearch).trim().slice(0, 120)),
+      $options: 'i',
+    };
   }
 
   if (query.source) {
@@ -139,10 +156,11 @@ const buildLeadFilter = (query) => {
   }
 
   if (query.search) {
+    const safe = escapeRegex(String(query.search).slice(0, 100));
     filter.$or = [
-      { name: { $regex: query.search, $options: 'i' } },
-      { phone: { $regex: query.search, $options: 'i' } },
-      { email: { $regex: query.search, $options: 'i' } },
+      { name: { $regex: safe, $options: 'i' } },
+      { phone: { $regex: safe, $options: 'i' } },
+      { email: { $regex: safe, $options: 'i' } },
     ];
   }
 
@@ -181,6 +199,33 @@ const buildLeadFilter = (query) => {
 
 const createLead = async (req, res, next) => {
   try {
+    const allowedKeys = [
+      'name',
+      'phone',
+      'email',
+      'budget',
+      'configuration',
+      'location',
+      'projectInterested',
+      'source',
+      'status',
+      'nextFollowUpAt',
+      'note',
+      'userId',
+      'selectedProjects',
+      'preferredVisitDate',
+      'preferredVisitTime',
+      'assignedAgent',
+    ];
+    const unknownKeys = collectUnknownKeys(req.body, allowedKeys);
+    if (unknownKeys.length) {
+      return next({
+        statusCode: 400,
+        message: 'Validation failed',
+        errors: [`Unsupported fields: ${unknownKeys.join(', ')}`],
+      });
+    }
+
     const errors = [];
     const { name } = req.body;
     const normalizedPhone = normalizePhone(req.body.phone);
@@ -250,6 +295,10 @@ const createLead = async (req, res, next) => {
             ]
           : []),
       ],
+      userId: String(req.body.userId || req.user?._id || '').trim(),
+      selectedProjects: normalizeStringArray(req.body.selectedProjects),
+      preferredVisitDate: String(req.body.preferredVisitDate || '').trim(),
+      preferredVisitTime: String(req.body.preferredVisitTime || '').trim(),
     };
 
     const trimmedEmail = String(req.body.email || '').trim().toLowerCase();
@@ -621,6 +670,35 @@ const updateLead = async (req, res, next) => {
 
 const createPublicLead = async (req, res, next) => {
   try {
+    const allowedKeys = [
+      'name',
+      'phone',
+      'email',
+      'source',
+      'note',
+      'location',
+      'budget',
+      'configuration',
+      'projectInterested',
+      'userId',
+      'selectedProjects',
+      'preferredVisitDate',
+      'preferredVisitTime',
+      'nextFollowUpAt',
+      'website',
+      'recaptchaToken',
+      'turnstileToken',
+      'captchaToken',
+    ];
+    const unknownKeys = collectUnknownKeys(req.body, allowedKeys);
+    if (unknownKeys.length) {
+      return next({
+        statusCode: 400,
+        message: 'Validation failed',
+        errors: [`Unsupported fields: ${unknownKeys.join(', ')}`],
+      });
+    }
+
     if (req.body && String(req.body.website || '').trim()) {
       return res.status(400).json({ message: 'Invalid request', errors: [] });
     }
@@ -692,6 +770,10 @@ const createPublicLead = async (req, res, next) => {
             ]
           : []),
       ],
+      userId: String(req.body.userId || '').trim(),
+      selectedProjects: normalizeStringArray(req.body.selectedProjects),
+      preferredVisitDate: String(req.body.preferredVisitDate || '').trim(),
+      preferredVisitTime: String(req.body.preferredVisitTime || '').trim(),
     };
 
     const trimmedEmail = String(req.body.email || '').trim().toLowerCase();
@@ -700,6 +782,32 @@ const createPublicLead = async (req, res, next) => {
     }
 
     const lead = await Lead.create(leadPayload);
+
+    if (isWhyPropzLead(leadPayload.projectInterested)) {
+      const notePreview =
+        Array.isArray(lead.notes) && lead.notes[0]?.body ? String(lead.notes[0].body).slice(0, 500) : '';
+      appendWhyPropzSheet({
+        name: lead.name,
+        phone: lead.phone,
+        email: lead.email || '',
+        projectInterested: lead.projectInterested || '',
+        location: lead.location || '',
+        source: lead.source || '',
+        budget: lead.budget || '',
+        note: notePreview,
+        leadId: String(lead._id),
+      });
+    }
+
+    if (String(lead.source || '').toLowerCase() === 'whatsapp') {
+      appendWhatsAppSheet({
+        name: lead.name,
+        phone: lead.phone,
+        projectInterested: lead.projectInterested || '',
+        location: lead.location || '',
+        leadId: String(lead._id),
+      });
+    }
 
     return res.status(201).json({
       message: 'Lead created successfully',

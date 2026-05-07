@@ -67,6 +67,21 @@ const validateRequiredEnvironment = () => {
     if (!fp) errors.push('FIREBASE_PROJECT_ID is required in production');
     if (!fe) errors.push('FIREBASE_CLIENT_EMAIL is required in production');
     if (!fk) errors.push('FIREBASE_PRIVATE_KEY is required in production');
+
+    const r2Account = String(process.env.R2_ACCOUNT_ID || '').trim();
+    const r2Endpoint = String(process.env.R2_ENDPOINT || '').trim();
+    if (!r2Account && !r2Endpoint) {
+      errors.push('R2_ACCOUNT_ID or R2_ENDPOINT is required in production (Cloudflare R2)');
+    }
+    if (!String(process.env.R2_BUCKET || '').trim()) {
+      errors.push('R2_BUCKET is required in production');
+    }
+    if (!String(process.env.R2_ACCESS_KEY_ID || '').trim()) {
+      errors.push('R2_ACCESS_KEY_ID is required in production');
+    }
+    if (!String(process.env.R2_SECRET_ACCESS_KEY || '').trim()) {
+      errors.push('R2_SECRET_ACCESS_KEY is required in production');
+    }
   }
 
   if (errors.length) {
@@ -75,7 +90,6 @@ const validateRequiredEnvironment = () => {
 };
 
 const isTruthy = (value) => ['1', 'true', 'yes', 'on'].includes(String(value || '').toLowerCase());
-const isFalsy = (value) => ['0', 'false', 'no', 'off'].includes(String(value || '').toLowerCase());
 
 const getAllowedOrigins = () => {
   const configuredOrigins = parseList(process.env.CORS_ORIGIN);
@@ -115,10 +129,6 @@ const assertSecureEnvironment = () => {
     throw new Error('JWT_SECRET must be at least 32 characters and not use a placeholder value');
   }
 
-  if (isProduction && isTruthy(process.env.ALLOW_DEV_OTP)) {
-    throw new Error('ALLOW_DEV_OTP cannot be enabled in production');
-  }
-
   if (isProduction && isTruthy(process.env.BYPASS_OTP)) {
     throw new Error('BYPASS_OTP cannot be enabled in production');
   }
@@ -135,28 +145,10 @@ const assertSecureEnvironment = () => {
   getAllowedOrigins();
 };
 
-// In development, expose OTP by default unless explicitly disabled.
-const shouldExposeDevOtp = () => {
-  if (isProduction) {
-    return false;
-  }
-
-  if (isTruthy(process.env.BYPASS_OTP)) {
-    return true;
-  }
-
-  if (isFalsy(process.env.ALLOW_DEV_OTP)) {
-    return false;
-  }
-
-  return true;
-};
-
 /** Public email/password auth disabled in production; admin may still use password on /api/auth/login. */
 const isPasswordAuthDisabled = () => {
-  if (isProduction) {
-    return true;
-  }
+  // Phone+password login is now the primary login method — never disable it.
+  // Only the old email-based registration flow is blocked in production.
   return isTruthy(process.env.DISABLE_PASSWORD_AUTH);
 };
 
@@ -167,7 +159,6 @@ module.exports = {
   getMongoUri,
   getTrustProxySetting,
   isProduction,
-  shouldExposeDevOtp,
   isPasswordAuthDisabled,
   validateRequiredEnvironment,
 };

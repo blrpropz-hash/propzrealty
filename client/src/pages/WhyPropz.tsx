@@ -1,6 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import Navbar from "@/components/Navbar";
 import { SiteFooter } from "@/components/layout/SiteFooter";
 import ImageHeroSlider from "@/components/ImageHeroSlider";
 import heroBg from "@/assets/hero-bg.jpg";
@@ -10,6 +9,8 @@ import { submitLead } from "@/services/leadService";
 import { isOtpBypassEnabled } from "@/lib/featureFlags";
 import { formatMarketingContinueError } from "@/lib/marketingFormErrors";
 import { requestOtp, verifyOtp } from "@/services/otpService";
+import { trackCta } from "@/lib/ctaTracker";
+import { applySeo } from "@/lib/seo";
 import {
   MapPin,
   Clock,
@@ -29,7 +30,7 @@ function PrimaryCTA({ onClick, className = "" }: { onClick: () => void; classNam
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={() => { trackCta({ ctaType: "other", project: "WhyPropz Expert CTA" }); onClick(); }}
       className={`rounded-2xl bg-primary px-8 py-4 text-lg font-semibold text-primary-foreground shadow-glass transition-all duration-200 hover:-translate-y-0.5 hover:bg-primary/92 hover:shadow-card-hover active:scale-[0.98] ${className}`}
     >
       Talk to our Property Expert Online
@@ -75,10 +76,9 @@ function CTAModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void })
         setSubmitted(true);
         return;
       }
-      const { sessionId, devOtp } = await requestOtp(phone);
+      const { sessionId } = await requestOtp(phone);
       setOtpSessionId(sessionId);
       setStep("otp");
-      if (devOtp) setOtp(devOtp);
     } catch (error) {
       console.error("Submit Error:", error);
       setErrors({ form: formatMarketingContinueError(error, isOtpBypassEnabled()) });
@@ -208,6 +208,16 @@ function FAQItem({ question, answer, isOpen, onToggle }: { question: string; ans
 }
 
 export default function WhyPropz() {
+  useEffect(() => {
+    applySeo({
+      title: "Why Propz Realty | Buyer-first Property Advisory",
+      description:
+        "Understand how Propz Realty helps homebuyers compare projects, reduce risk, and book confident site visits with expert guidance.",
+      canonicalUrl: "https://propzrealty.in/why-propz",
+      keywords: ["why propz realty", "property advisory Bengaluru", "home buying guidance"],
+    });
+  }, []);
+
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [openFAQs, setOpenFAQs] = useState<Record<string, boolean>>({});
 
@@ -233,21 +243,20 @@ export default function WhyPropz() {
 
   return (
     <div className="min-h-screen bg-mesh">
-      <Navbar />
       <main>
         <ImageHeroSlider
           slides={[
             {
               image: heroBg,
-              alt: "Why Propz banner 1",
+              alt: "Why Propz Realty banner 1",
             },
             {
               image: heroAltOne,
-              alt: "Why Propz banner 2",
+              alt: "Why Propz Realty banner 2",
             },
             {
               image: heroAltTwo,
-              alt: "Why Propz banner 3",
+              alt: "Why Propz Realty banner 3",
             },
           ]}
         >
@@ -322,7 +331,7 @@ export default function WhyPropz() {
           <div className="container">
             <div className="max-w-3xl mx-auto text-center">
               <h2 className="font-display text-3xl md:text-4xl font-bold text-foreground mb-6">Don't Buy a Home Based on a Brochure.<br />Buy Based on the Truth.</h2>
-              <p className="text-muted-foreground font-body text-lg mb-8 leading-relaxed">Propz is India's first review-backed property platform. We combine real neighbor feedback with expert legal and banking support to ensure your "dream home" isn't a legal nightmare.</p>
+              <p className="text-muted-foreground font-body text-lg mb-8 leading-relaxed">Propz Realty is India's first review-backed property platform. We combine real neighbor feedback with expert legal and banking support to ensure your "dream home" isn't a legal nightmare.</p>
               <PrimaryCTA onClick={() => setIsModalOpen(true)} />
             </div>
           </div>
@@ -331,13 +340,13 @@ export default function WhyPropz() {
         <Section>
           <div className="container">
             <div className="max-w-4xl mx-auto">
-              <h2 className="font-display text-3xl md:text-4xl font-bold text-foreground text-center mb-12">The Propz Advantage</h2>
+              <h2 className="font-display text-3xl md:text-4xl font-bold text-foreground text-center mb-12">The Propz Realty Advantage</h2>
               <div className="overflow-x-auto rounded-2xl border shadow-card">
                 <table className="w-full border-collapse bg-card">
                   <thead>
                     <tr className="bg-primary/5">
                       <th className="text-left py-5 px-6 font-display text-lg font-bold text-foreground border-b">Category</th>
-                      <th className="text-center py-5 px-6 font-display text-lg font-bold text-primary border-b border-l">With Propz ✓</th>
+                      <th className="text-center py-5 px-6 font-display text-lg font-bold text-primary border-b border-l">With Propz Realty ✓</th>
                       <th className="text-center py-5 px-6 font-display text-lg font-bold text-muted-foreground border-b border-l">Going Alone ✗</th>
                     </tr>
                   </thead>
@@ -377,13 +386,13 @@ export default function WhyPropz() {
         <Section className="bg-muted/30">
           <div className="container">
             <div className="max-w-5xl mx-auto">
-              <h2 className="font-display text-3xl md:text-4xl font-bold text-foreground text-center mb-12">What Propz Brings On Table</h2>
+              <h2 className="font-display text-3xl md:text-4xl font-bold text-foreground text-center mb-12">What Propz Realty Brings On Table</h2>
               <div className="overflow-x-auto rounded-2xl border shadow-card">
                 <table className="w-full border-collapse bg-card">
                   <thead>
                     <tr className="bg-primary/5">
                       <th className="text-left py-5 px-4 font-display text-base md:text-lg font-bold text-foreground border-b">Feature</th>
-                      <th className="text-center py-5 px-4 font-display text-base md:text-lg font-bold text-primary border-b border-l">Buying via Propz</th>
+                      <th className="text-center py-5 px-4 font-display text-base md:text-lg font-bold text-primary border-b border-l">Buying via Propz Realty</th>
                       <th className="text-center py-5 px-4 font-display text-base md:text-lg font-bold text-muted-foreground border-b border-l">Buying Directly from Developer</th>
                       <th className="text-center py-5 px-4 font-display text-base md:text-lg font-bold text-muted-foreground border-b border-l">Buying by Yourself (DIY)</th>
                     </tr>
@@ -430,10 +439,10 @@ export default function WhyPropz() {
           <div className="container">
             <div className="max-w-3xl mx-auto text-center">
               <h2 className="font-display text-3xl md:text-4xl font-bold text-foreground mb-6">Why Choose Us</h2>
-              <p className="text-muted-foreground font-body text-lg leading-relaxed">At Propz, we are not real estate agents; we are your dedicated home-buying advisor and legal consultant. Unlike traditional brokers who prioritize pushing sales, we prioritize your peace of mind.</p>
+              <p className="text-muted-foreground font-body text-lg leading-relaxed">At Propz Realty, we are not real estate agents; we are your dedicated home-buying advisor and legal consultant. Unlike traditional brokers who prioritize pushing sales, we prioritize your peace of mind.</p>
               <p className="text-muted-foreground font-body text-lg leading-relaxed mt-4">With deep understanding of Bangalore's complex real estate landscape-from A-Khata vs B-Khata legalities to commute times and water reliability-we help you see the truth behind every brochure.</p>
               <p className="text-muted-foreground font-body text-lg leading-relaxed mt-4">Over 500 families have avoided costly mistakes using our unbiased multi-point verification process and expert strategy sessions.</p>
-              <p className="text-muted-foreground font-body text-lg leading-relaxed mt-4 font-semibold text-foreground">When you choose Propz, you choose clarity, integrity, and a partner who is always on your side.</p>
+              <p className="text-muted-foreground font-body text-lg leading-relaxed mt-4 font-semibold text-foreground">When you choose Propz Realty, you choose clarity, integrity, and a partner who is always on your side.</p>
             </div>
           </div>
         </Section>

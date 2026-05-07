@@ -1,20 +1,16 @@
 import React from "react";
 import { Navigate } from "react-router-dom";
-import { clearAuthSession, isAuthTokenExpired } from "@/services/authService";
+import { clearAuthSession } from "@/services/authService";
 
 interface RequireAdminRouteProps {
   children: React.ReactElement;
 }
 
-const hasAdminAccess = (token: string | null) => {
+const hasAdminAccess = () => {
   const isLoggedIn = localStorage.getItem("adminLoggedIn") === "true";
   const rawUser = localStorage.getItem("user");
 
-  if (!isLoggedIn || !token || !rawUser) {
-    return false;
-  }
-
-  if (isAuthTokenExpired(token)) {
+  if (!isLoggedIn || !rawUser) {
     return false;
   }
 
@@ -28,12 +24,8 @@ const hasAdminAccess = (token: string | null) => {
 };
 
 const RequireAdminRoute: React.FC<RequireAdminRouteProps> = ({ children }) => {
-  const token = localStorage.getItem("token");
-
-  if (!hasAdminAccess(token)) {
-    if (token && isAuthTokenExpired(token)) {
-      clearAuthSession();
-    }
+  if (!hasAdminAccess()) {
+    clearAuthSession();
     return <Navigate to="/admin/login" replace />;
   }
 

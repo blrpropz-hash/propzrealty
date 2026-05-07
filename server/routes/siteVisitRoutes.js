@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const SiteVisit = require('../models/SiteVisit');
 const Project = require('../models/Project');
 const { logUserActivity } = require('../utils/activityLogger');
+const { appendSiteVisitSheet } = require('../utils/googleSheets');
 const { verifyToken } = require('../middleware/authMiddleware');
 const { siteVisitLimiter } = require('../middleware/rateLimiters');
 
@@ -83,6 +84,17 @@ router.post('/', siteVisitLimiter, async (req, res, next) => {
         date: normalizedDate,
         time: normalizedTime,
       },
+    });
+
+    await appendSiteVisitSheet({
+      name: req.user.name,
+      phone: req.user.phone,
+      email: req.user.email,
+      projectName: normalizedProjectName,
+      location: normalizedLocation,
+      date: normalizedDate,
+      time: normalizedTime,
+      visitId: String(visit._id),
     });
 
     return res.status(201).json({ message: 'Site visit booked', data: visit });

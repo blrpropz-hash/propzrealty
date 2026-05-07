@@ -1,5 +1,7 @@
 const mongoose = require('mongoose');
 
+const CTA_TYPES = ['call', 'whatsapp', 'book-visit', 'chatbot', 'other'];
+
 const callTrackSchema = new mongoose.Schema(
   {
     project: {
@@ -8,7 +10,13 @@ const callTrackSchema = new mongoose.Schema(
       trim: true,
       maxlength: 500,
     },
-    /** Client-reported click time (from sendBeacon payload) */
+    /** Type of CTA that was clicked */
+    ctaType: {
+      type: String,
+      enum: CTA_TYPES,
+      default: 'other',
+    },
+    /** Client-reported click time */
     clientTime: {
       type: Date,
     },
@@ -22,11 +30,11 @@ const callTrackSchema = new mongoose.Schema(
       default: '',
       maxlength: 2000,
     },
-    /** Best-effort IP (may be proxy) */
-    ip: {
+    /** Phone number of the user who clicked (if logged in or provided) */
+    phone: {
       type: String,
       default: '',
-      maxlength: 200,
+      maxlength: 20,
     },
   },
   { timestamps: true }

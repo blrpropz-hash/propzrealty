@@ -41,6 +41,20 @@ const userActivitySchema = new mongoose.Schema(
       type: mongoose.Schema.Types.Mixed,
       default: {},
     },
+    ipAddress: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    sessionId: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    isAuthenticated: {
+      type: Boolean,
+      default: false,
+    },
     createdAt: {
       type: Date,
       default: Date.now,

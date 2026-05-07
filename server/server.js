@@ -2,9 +2,8 @@ require('./config/loadEnv');
 
 const express = require('express');
 const cors = require('cors');
+const cookieParser = require('cookie-parser');
 const helmet = require('helmet');
-const path = require('path');
-const fs = require('fs');
 const mongoose = require('mongoose');
 const connectDB = require('./config/db');
 const {
@@ -24,7 +23,15 @@ const publicLeadRoutes = require('./routes/publicLeadRoutes');
 const otpRoutes = require('./routes/otpRoutes');
 const siteVisitRoutes = require('./routes/siteVisitRoutes');
 const trackCallRoutes = require('./routes/trackCallRoutes');
+const ogRoutes = require('./routes/ogRoutes');
+const sitemapRoutes = require('./routes/sitemapRoutes');
+const developerRoutes = require('./routes/developerRoutes');
+const extractRoutes = require('./routes/extractRoutes');
+const advisorRoutes = require('./routes/advisorRoutes');
+const expertMeetingRoutes = require('./routes/expertMeetingRoutes');
+const { getSettings } = require('./controllers/settingsController');
 const { notFound, errorHandler } = require('./middleware/errorMiddleware');
+const { serveUploadObject } = require('./controllers/uploadsStreamController');
 
 const app = express();
 const PORT = getListenPort();
@@ -37,30 +44,69 @@ if (trustProxy !== undefined) {
 
 app.disable('x-powered-by');
 
-const uploadsDir = path.join(__dirname, 'uploads');
-if (!fs.existsSync(uploadsDir)) {
-  fs.mkdirSync(uploadsDir, { recursive: true });
-}
+// Use an explicit allowlist (CORS_ORIGIN) in production — required when credentials: true.
+// Do not use origin: "*" with credentials; browsers will block it. Set CORS_ORIGIN to
+// https://propzrealty.in,https://www.propzrealty.in (or your live frontend origins).
+// Normalise origins: also auto-allow the API host itself (for health checks / direct calls).
+const apiHost = (process.env.API_URL || '').replace(/\/+$/, '');
+const normalizeOrigin = (value) => String(value || '').trim().replace(/\/+$/, '').toLowerCase();
+const configuredOrigins = [...new Set([...allowedOrigins, ...(apiHost ? [apiHost] : [])])];
+const effectiveOrigins = configuredOrigins.map(normalizeOrigin).filter(Boolean);
+
+const extractHostname = (originValue) => {
+  try {
+    return new URL(originValue).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+};
+
+const isAllowedOrigin = (originValue) => {
+  const origin = normalizeOrigin(originValue);
+  if (!origin) return false;
+  if (effectiveOrigins.includes(origin)) return true;
+
+  // Safety fallback for same apex domain variants (http/https, www/non-www, subdomain mixups).
+  const host = extractHostname(origin);
+  if (!host) return false;
+  if (
+    host === 'blrprop.in' ||
+    host === 'www.blrprop.in' ||
+    host === 'api.blrprop.in' ||
+    host === 'propzrealty.in' ||
+    host === 'www.propzrealty.in' ||
+    host === 'api.propzrealty.in' ||
+    host === 'propzrealty.com' ||
+    host === 'www.propzrealty.com' ||
+    host === 'api.propzrealty.com'
+  ) {
+    return true;
+  }
+  return false;
+};
 
 const corsOptions = {
   origin(origin, callback) {
+    // Same-server calls (cURL, server-side fetch) have no Origin header → always allow.
     if (!origin) {
       callback(null, true);
       return;
     }
 
-    // Non-production: allow any browser origin (avoids CORS failures for [::1], odd ports, LAN IPs, etc.).
+    // Dev: allow any browser origin.
     if (!isProduction) {
       callback(null, true);
       return;
     }
 
-    if (allowedOrigins.includes(origin)) {
+    if (isAllowedOrigin(origin)) {
       callback(null, true);
       return;
     }
 
-    callback(new Error('Origin not allowed by CORS'));
+    // Log the blocked origin to help diagnose mismatches.
+    console.warn(`[CORS] Blocked origin: ${origin}. Allowed: ${effectiveOrigins.join(', ')}`);
+    callback(new Error(`Origin not allowed: ${origin}`));
   },
   credentials: true,
 };
@@ -74,10 +120,11 @@ app.use(
         formAction: ["'self'"],
         frameAncestors: ["'none'"],
         objectSrc: ["'none'"],
-        scriptSrc: ["'self'"],
-        styleSrc: ["'self'", "'unsafe-inline'"],
+        scriptSrc: ["'self'", 'https://assets.calendly.com'],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://assets.calendly.com'],
         imgSrc: ["'self'", 'data:', 'https:'],
-        connectSrc: ["'self'", 'https:'],
+        connectSrc: ["'self'", 'https:', 'https://calendly.com', 'https://*.calendly.com'],
+        frameSrc: ["'self'", 'https://calendly.com', 'https://*.calendly.com'],
       },
     },
     crossOriginResourcePolicy: false,
@@ -85,23 +132,75 @@ app.use(
 );
 
 app.use(cors(corsOptions));
+app.use(cookieParser());
 
 app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true }));
-app.use(
-  '/uploads',
-  express.static(uploadsDir, {
-    index: false,
-    maxAge: isProduction ? '1d' : 0,
-    immutable: isProduction,
-  })
-);
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+app.get('/uploads/:objectKey', serveUploadObject);
 
 app.get('/api/health', (_req, res) => {
   res.status(200).json({ message: 'Server is running' });
 });
 
-app.get('/api/status', (_req, res) => {
+// Firebase Admin diagnostic — hit this on the live server to see if credentials are loaded correctly.
+// Returns no secrets, only status messages.
+app.get('/api/health/firebase', (_req, res) => {
+  const { getFirebaseAdmin } = require('./config/firebaseAdmin');
+  const rawKey = (process.env.FIREBASE_PRIVATE_KEY || '').replace(/^["']|["']$/g, '').replace(/\\n/g, '\n');
+  const checks = {
+    FIREBASE_PROJECT_ID: !!process.env.FIREBASE_PROJECT_ID,
+    FIREBASE_CLIENT_EMAIL: !!process.env.FIREBASE_CLIENT_EMAIL,
+    FIREBASE_PRIVATE_KEY: !!process.env.FIREBASE_PRIVATE_KEY,
+    FIREBASE_PRIVATE_KEY_BASE64: !!process.env.FIREBASE_PRIVATE_KEY_BASE64,
+    privateKeyStartsCorrectly: rawKey.trim().startsWith('-----BEGIN PRIVATE KEY-----'),
+    privateKeyEndsCorrectly: rawKey.trim().endsWith('-----END PRIVATE KEY-----') || rawKey.trim().endsWith('-----END PRIVATE KEY-----\n'),
+    privateKeyLength: rawKey.length,
+  };
+
+  try {
+    getFirebaseAdmin();
+    return res.status(200).json({ status: 'ok', checks });
+  } catch (err) {
+    return res.status(500).json({ status: 'error', error: err.message, checks });
+  }
+});
+
+// Google Sheets diagnostic — checks credentials and tries a test auth token fetch.
+app.get('/api/health/sheets', async (_req, res) => {
+  const sheetsEmail = process.env.GOOGLE_SHEETS_CLIENT_EMAIL || process.env.FIREBASE_CLIENT_EMAIL || '';
+  const siteVisitsId = process.env.GOOGLE_SHEETS_SITE_VISITS_SPREADSHEET_ID || '';
+  const whypropzId = process.env.GOOGLE_SHEETS_WHYPROPZ_SPREADSHEET_ID || '';
+
+  const checks = {
+    emailSource: process.env.GOOGLE_SHEETS_CLIENT_EMAIL ? 'GOOGLE_SHEETS_CLIENT_EMAIL' : (process.env.FIREBASE_CLIENT_EMAIL ? 'FIREBASE_CLIENT_EMAIL (fallback)' : 'MISSING'),
+    keySource: process.env.GOOGLE_SHEETS_PRIVATE_KEY ? 'GOOGLE_SHEETS_PRIVATE_KEY' : (process.env.FIREBASE_PRIVATE_KEY ? 'FIREBASE_PRIVATE_KEY (fallback)' : 'MISSING'),
+    SITE_VISITS_ID: !!siteVisitsId && !siteVisitsId.includes('PASTE'),
+    WHYPROPZ_ID: !!whypropzId && !whypropzId.includes('PASTE'),
+    WHATSAPP_ID: !!(process.env.GOOGLE_SHEETS_WHATSAPP_SPREADSHEET_ID || '').trim() && !(process.env.GOOGLE_SHEETS_WHATSAPP_SPREADSHEET_ID || '').includes('PASTE'),
+    USERS_ID: !!(process.env.GOOGLE_SHEETS_USERS_SPREADSHEET_ID || '').trim() && !(process.env.GOOGLE_SHEETS_USERS_SPREADSHEET_ID || '').includes('PASTE'),
+    PROJECTS_ID: !!(process.env.GOOGLE_SHEETS_PROJECTS_SPREADSHEET_ID || '').trim() && !(process.env.GOOGLE_SHEETS_PROJECTS_SPREADSHEET_ID || '').includes('PASTE'),
+  };
+
+  try {
+    const { google } = require('googleapis');
+    const rawKey = (process.env.GOOGLE_SHEETS_PRIVATE_KEY || process.env.FIREBASE_PRIVATE_KEY || '').replace(/^["']|["']$/g, '').replace(/\\n/g, '\n');
+    const auth = new google.auth.JWT({ email: sheetsEmail, key: rawKey, scopes: ['https://www.googleapis.com/auth/spreadsheets'] });
+    await auth.authorize();
+    return res.status(200).json({ status: 'ok', checks });
+  } catch (err) {
+    return res.status(500).json({ status: 'error', error: err.message, checks });
+  }
+});
+
+app.get('/api/status', (req, res) => {
+  if (isProduction) {
+    const expectedKey = process.env.STATUS_SECRET_KEY;
+    const providedKey = req.headers['x-status-key'];
+    if (!expectedKey || providedKey !== expectedKey) {
+      return res.status(404).json({ message: 'Not found' });
+    }
+  }
+
   const stateMap = {
     0: 'disconnected',
     1: 'connected',
@@ -124,17 +223,52 @@ app.use('/api', projectRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/site-visits', siteVisitRoutes);
 app.use('/api', trackCallRoutes);
+app.use('/api', extractRoutes);
+app.use('/api/advisor', advisorRoutes);
+app.use('/api/developer', developerRoutes);
+app.use('/api/expert-meetings', expertMeetingRoutes);
+app.get('/api/settings', getSettings);
+app.use('/', sitemapRoutes);
+
+// OG meta-tag endpoint — serves project Open Graph HTML to social media crawlers.
+// No auth required; bot User-Agents are redirected here by the frontend .htaccess.
+app.use('/og', ogRoutes);
+
 app.use(notFound);
 app.use(errorHandler);
+
+process.on('unhandledRejection', (reason) => {
+  const message = reason instanceof Error ? reason.message : String(reason);
+  console.error('Unhandled promise rejection:', message);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception:', err.message);
+  process.exit(1);
+});
 
 const startServer = async () => {
   try {
     validateRequiredEnvironment();
     assertSecureEnvironment();
     await connectDB();
-    app.listen(PORT, '0.0.0.0', () => {
+    const server = app.listen(PORT, '0.0.0.0', () => {
       console.log(`Server running on port ${PORT} (http://127.0.0.1:${PORT})`);
     });
+
+    const shutdown = (signal) => {
+      console.log(`${signal} received — shutting down gracefully`);
+      server.close(() => {
+        mongoose.connection.close(false).then(() => {
+          console.log('MongoDB connection closed');
+          process.exit(0);
+        }).catch(() => process.exit(0));
+      });
+      setTimeout(() => process.exit(1), 10000);
+    };
+
+    process.on('SIGTERM', () => shutdown('SIGTERM'));
+    process.on('SIGINT', () => shutdown('SIGINT'));
   } catch (error) {
     console.error('Failed to start server:', error.message);
     process.exit(1);

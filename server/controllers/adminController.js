@@ -1,6 +1,8 @@
 const Admin = require("../models/Admin");
 const fs = require('fs/promises');
 const path = require('path');
+const { isR2Configured, deleteObjectKey } = require('../config/r2');
+const { isValidUploadObjectKey } = require('../config/uploadMime');
 const Project = require('../models/Project');
 const Lead = require('../models/Lead');
 const User = require('../models/User');
@@ -250,12 +252,22 @@ const deleteUpload = async (req, res, next) => {
       return res.status(404).json({ message: 'Upload not found' });
     }
 
-    const absolutePath = path.join(__dirname, '..', upload.filePath);
+    const rel = String(upload.filePath || '').replace(/^\//, '');
+    const keyFromPath = rel.startsWith('uploads/') ? rel.slice('uploads/'.length) : '';
 
-    try {
-      await fs.unlink(absolutePath);
-    } catch (_error) {
-      // ignore missing file on disk
+    if (isR2Configured() && keyFromPath && isValidUploadObjectKey(keyFromPath)) {
+      try {
+        await deleteObjectKey(keyFromPath);
+      } catch (_error) {
+        // ignore missing object
+      }
+    } else {
+      const absolutePath = path.join(__dirname, '..', upload.filePath);
+      try {
+        await fs.unlink(absolutePath);
+      } catch (_error) {
+        // ignore missing file on disk
+      }
     }
 
     await upload.deleteOne();

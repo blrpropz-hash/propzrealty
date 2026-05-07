@@ -1,6 +1,7 @@
 import { projects } from "@/data/projects";
 import { getProjects } from "@/services/projectService";
 import type { Project } from "@/services/projectService";
+import { getProjectEffectiveArea } from "@/lib/mapLocation";
 
 export interface ProjectFilters {
   searchQuery?: string;
@@ -89,14 +90,33 @@ function isActiveFilter(value?: string | null) {
 
 export function getProjectBhkOptions(project: Project) {
   const bhkValues = new Set<string>();
+  const addFromText = (value?: string | null) => {
+    const source = String(value || "");
+    if (!source.trim()) return;
+    // "3 BHK", "2.5 BHK"
+    const re = /\b(\d+(?:\.\d+)?)\s*bhk\b/gi;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(source)) !== null) {
+      bhkValues.add(m[1]);
+    }
+    // "1 & 2 BHK", "1, 2 and 3 BHK" — comma must be followed by space so "1,200" sq.ft is not split
+    const compound = /\b(\d+(?:\.\d+)?)((?:\s*(?:,\s+|&\s+|(?:\s+and\s+))\s*\d+(?:\.\d+)?)+)\s*bhk\b/gi;
+    while ((m = compound.exec(source)) !== null) {
+      bhkValues.add(m[1]);
+      const nums = m[2].match(/\d+(?:\.\d+)?/g);
+      if (nums) for (const n of nums) bhkValues.add(n);
+    }
+  };
 
   for (const unit of project.unitConfigs || []) {
-    const match = unit.type.match(/(\d+(?:\.\d+)?)\s*bhk/i);
-
-    if (match) {
-      bhkValues.add(match[1]);
-    }
+    addFromText(unit.type);
+    addFromText(unit.size);
   }
+
+  // Fallback for listings where unitConfigs are sparse but BHK appears in rich text fields.
+  addFromText(project.sizes);
+  addFromText(project.name);
+  addFromText(project.description);
 
   return [...bhkValues];
 }
@@ -137,7 +157,7 @@ export function matchesProjectFilters(project: Project, filters: ProjectFilters)
     return false;
   }
 
-  if (isActiveFilter(filters.area) && normalizeValue(project.area) !== normalizeValue(filters.area)) {
+  if (isActiveFilter(filters.area) && normalizeValue(getProjectEffectiveArea(project)) !== normalizeValue(filters.area)) {
     return false;
   }
 
@@ -250,7 +270,7 @@ export function filterProjects(filters: ProjectFilters, projectList: Project[] =
 }
 
 export function getAvailableAreas(projectList: Project[] = projects as Project[]) {
-  return [...new Set(projectList.map((project) => project.area).filter(Boolean) as string[])].sort((left, right) =>
+  return [...new Set(projectList.map((project) => getProjectEffectiveArea(project)).filter(Boolean) as string[])].sort((left, right) =>
     left.localeCompare(right),
   );
 }

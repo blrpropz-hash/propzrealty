@@ -1,0 +1,106 @@
+Options -Indexes +FollowSymLinks
+RewriteEngine On
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SECURITY: Block sensitive file access
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Block .env, config, hidden files, and common attack vectors
+<FilesMatch "(^\.env|\.env\.|\.git|\.htpasswd|composer\.(json|lock)|package(-lock)?\.json|webpack\.config|\.babelrc|tsconfig)">
+    Order allow,deny
+    Deny from all
+</FilesMatch>
+
+# Block access to directories (no directory listing)
+Options -Indexes
+
+# Block common exploit file extensions
+# Note: keep `.xml` allowed so `/sitemap.xml` can be crawled.
+<FilesMatch "\.(sql|bak|backup|log|sh|bash|py|rb|pl|cgi|conf|ini|config|yaml|yml|pem|key|cert|crt|p12|pfx)$">
+    Order allow,deny
+    Deny from all
+</FilesMatch>
+
+# Prevent clickjacking
+Header always set X-Frame-Options "SAMEORIGIN"
+
+# Prevent MIME sniffing
+Header always set X-Content-Type-Options "nosniff"
+
+# Enable XSS protection
+Header always set X-XSS-Protection "1; mode=block"
+
+# Referrer policy
+Header always set Referrer-Policy "strict-origin-when-cross-origin"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# PERFORMANCE: Compression & Caching
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Enable Gzip compression
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/html text/plain text/css text/javascript
+    AddOutputFilterByType DEFLATE application/javascript application/x-javascript
+    AddOutputFilterByType DEFLATE application/json application/xml
+    AddOutputFilterByType DEFLATE image/svg+xml font/woff font/woff2
+</IfModule>
+
+# Browser caching — static assets (1 year, immutable)
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType image/jpeg          "access plus 1 year"
+    ExpiresByType image/png           "access plus 1 year"
+    ExpiresByType image/webp          "access plus 1 year"
+    ExpiresByType image/gif           "access plus 1 year"
+    ExpiresByType image/svg+xml       "access plus 1 year"
+    ExpiresByType image/x-icon        "access plus 1 year"
+    ExpiresByType font/woff           "access plus 1 year"
+    ExpiresByType font/woff2          "access plus 1 year"
+    ExpiresByType application/font-woff  "access plus 1 year"
+    ExpiresByType text/css            "access plus 1 year"
+    ExpiresByType application/javascript "access plus 1 year"
+    # HTML must revalidate — never cache index.html
+    ExpiresByType text/html           "access plus 0 seconds"
+</IfModule>
+
+# Cache-Control headers
+<FilesMatch "\.(js|css|woff|woff2|ttf|eot|svg|png|jpg|jpeg|gif|webp|ico)$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+</FilesMatch>
+<FilesMatch "\.html$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+    Header set Pragma "no-cache"
+    Header set Expires "0"
+</FilesMatch>
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SEO: Social Media Bot → OG Meta Tag Endpoint
+#   Social preview crawlers (WhatsApp, Facebook, Telegram, etc.) hitting project
+#   URLs get redirected to the API endpoint that returns OG tags + share image.
+#   IMPORTANT: Do NOT include search bots (Google/Bing/etc.) here, otherwise
+#   page indexing can fail with redirect/noindex errors in GSC.
+#   Regular browsers and search crawlers pass through to the React SPA below.
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# Dynamic sitemap endpoint:
+#   Avoid Apache proxy mode ([P]) here because many shared hosts disable or
+#   partially support mod_proxy, which can cause 5xx/down behavior.
+#   Redirect safely to API sitemap instead.
+RewriteRule ^sitemap\.xml$ https://api.propzrealty.in/sitemap.xml [R=302,L,NE]
+
+RewriteCond %{HTTP_USER_AGENT} "(WhatsApp|facebookexternalhit|Facebot|Twitterbot|LinkedInBot|Slackbot-LinkExpanding|Slackbot|Discordbot|TelegramBot|SkypeUriPreview|Pinterest|vkShare|Iframely|Embedly|redditbot|showyoubot|outbrain)" [NC]
+# Support both public project URL formats:
+# - /projects/:slug
+# - /projects/:area/:slug
+RewriteRule ^projects/[^/?#]+/([^/?#]+)/?$ https://api.propzrealty.in/og/projects/$1 [R=302,L,QSA]
+RewriteCond %{HTTP_USER_AGENT} "(WhatsApp|facebookexternalhit|Facebot|Twitterbot|LinkedInBot|Slackbot-LinkExpanding|Slackbot|Discordbot|TelegramBot|SkypeUriPreview|Pinterest|vkShare|Iframely|Embedly|redditbot|showyoubot|outbrain)" [NC]
+RewriteRule ^projects/([^/?#]+)/?$ https://api.propzrealty.in/og/projects/$1 [R=302,L,QSA]
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SPA: React Router fallback
+#   Any URL that doesn't match a real file or directory serves index.html
+#   so React Router handles client-side navigation.
+# ─────────────────────────────────────────────────────────────────────────────
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ /index.html [L]

@@ -139,3 +139,48 @@ export function processGalleryImages(images: string[]): string[] {
 
   return images.map(processImageSrc);
 }
+
+/**
+ * Absolute URL for og:image / Twitter cards. Bundled files live on the site origin
+ * (`/static/projects/...`); uploads are on the API origin.
+ */
+export function toAbsoluteOgImageUrl(
+  raw: string | undefined,
+  opts: { apiBase: string; siteBase: string }
+): string {
+  const { apiBase, siteBase } = opts;
+  const fallback = `${siteBase.replace(/\/+$/, "")}/propz-preview.jpg`;
+  if (!raw?.trim()) return fallback;
+  const r = raw.trim();
+  if (/^https?:\/\//i.test(r)) return r;
+  const api = apiBase.replace(/\/+$/, "");
+  const site = siteBase.replace(/\/+$/, "");
+  if (r.startsWith("/uploads")) return `${api}${r}`;
+  if (r.startsWith("/static/")) return `${site}${r}`;
+  if (r.startsWith("static/")) return `${site}/${r}`;
+  if (r.startsWith("/")) return `${site}${r}`;
+  return `${site}/static/projects/${r}`;
+}
+
+/**
+ * Same source as the project page hero (`ProjectDetail` uses `project.image` for the hero `<img>`).
+ * Order: `image` then `images[0]` then `gallery[0]` so share previews match the hero.
+ */
+export function pickProjectOgImageSource(project: {
+  images?: string[];
+  image?: string;
+  gallery?: string[];
+}): string | undefined {
+  const t = (v: string | undefined) => (v != null && String(v).trim() ? String(v).trim() : undefined);
+  const cover = t(project.image);
+  if (cover) return cover;
+  if (Array.isArray(project.images) && project.images.length > 0) {
+    const first = t(project.images[0]);
+    if (first) return first;
+  }
+  if (Array.isArray(project.gallery) && project.gallery.length > 0) {
+    const g = t(project.gallery[0]);
+    if (g) return g;
+  }
+  return undefined;
+}

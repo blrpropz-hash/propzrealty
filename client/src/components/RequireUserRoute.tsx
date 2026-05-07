@@ -1,6 +1,6 @@
 import React from "react";
 import { Navigate, useLocation } from "react-router-dom";
-import { clearAuthSession, getAuthToken, getStoredUser, isAuthTokenExpired } from "@/services/authService";
+import { isSiteUserLoggedIn } from "@/services/authService";
 
 interface RequireUserRouteProps {
   children: React.ReactElement;
@@ -8,15 +8,8 @@ interface RequireUserRouteProps {
 
 const RequireUserRoute: React.FC<RequireUserRouteProps> = ({ children }) => {
   const location = useLocation();
-  const token = getAuthToken();
-  const user = getStoredUser();
 
-  if (!token || !user) {
-    return <Navigate to={`/login?redirect=${encodeURIComponent(location.pathname)}`} replace />;
-  }
-
-  if (isAuthTokenExpired(token)) {
-    clearAuthSession();
+  if (!isSiteUserLoggedIn()) {
     return <Navigate to={`/login?redirect=${encodeURIComponent(location.pathname)}`} replace />;
   }
 

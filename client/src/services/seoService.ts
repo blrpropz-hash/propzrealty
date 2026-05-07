@@ -1,14 +1,10 @@
 import axios from "axios";
 import type { Project } from "@/services/projectService";
-import { getApiBaseUrl } from "@/lib/apiBase";
+import { apiClient } from "@/lib/apiClient";
 
-const API_BASE = getApiBaseUrl();
+const api = apiClient;
 
-const api = axios.create({
-  baseURL: API_BASE,
-});
-
-const getAdminPath = (path: string) => `/api/admin/${path}`;
+const getAdminPath = (path: string) => `/admin/${path}`;
 
 export interface SeoSuggestion {
   seoTitle: string;
@@ -22,7 +18,6 @@ export const generateProjectSeoWithClaude = async (
   project: Partial<Project>,
   language = "en"
 ): Promise<SeoSuggestion> => {
-  const token = localStorage.getItem("token");
   const payload = {
     pageType: "project",
     language,
@@ -43,9 +38,7 @@ export const generateProjectSeoWithClaude = async (
   };
 
   try {
-    const res = await api.post(getAdminPath("seo/generate"), payload, {
-      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-    });
+    const res = await api.post(getAdminPath("seo/generate"), payload);
     return res.data.data as SeoSuggestion;
   } catch (error) {
     if (axios.isAxiosError(error)) {
@@ -86,17 +79,11 @@ export interface ExtractedProjectData {
 export const extractProjectFromBrochure = async (
   file: File
 ): Promise<ExtractedProjectData> => {
-  const token = localStorage.getItem("token");
   const fd = new FormData();
   fd.append("brochure", file);
 
-  // Do NOT set Content-Type manually — axios must auto-set it with the multipart boundary
-  const headers: Record<string, string> = {};
-  if (token) headers["Authorization"] = `Bearer ${token}`;
-
   try {
     const res = await api.post(getAdminPath("brochure/extract"), fd, {
-      headers,
       timeout: 65000,
     });
     return res.data.data as ExtractedProjectData;

@@ -14,3 +14,7 @@ server/.env
 client/.env
 server/local.env
 server/uploads/
+server/scripts/output/
+
+# Local archives — do not commit
+server.zip

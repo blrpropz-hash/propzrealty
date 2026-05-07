@@ -133,6 +133,47 @@ function reraBonus(project: Project, queryWantsRera: boolean): number {
   return r.length > 5 ? 0.45 : 0;
 }
 
+/** Penalise listings with no RERA when the user explicitly asks for RERA. */
+function reraMissingPenalty(project: Project, queryWantsRera: boolean): number {
+  if (!queryWantsRera) return 0;
+  const r = (project.rera || "").trim();
+  return r.length > 5 ? 0 : 0.85;
+}
+
+export type ListingKind = "apartment" | "villa" | "plot" | "other";
+
+/** Normalise API `type` so we can match user intent (apartment vs plot vs villa). */
+export function normalizeListingKind(project: Project): ListingKind {
+  const t = String(project.type || "")
+    .toLowerCase()
+    .trim();
+  if (!t) return "other";
+  // Avoid matching "land" inside "residential" — use whole-word checks only.
+  if (/\bplots?\b|\bparcel\b|\bland\s+parcel\b/i.test(t)) return "plot";
+  if (/\bvillas?\b/i.test(t)) return "villa";
+  if (/\bapartments?\b|\bflats?\b|residential\s+tower/i.test(t)) return "apartment";
+  return "other";
+}
+
+/**
+ * When the user names a property category, only surface matching listings (stricter than BM25 alone).
+ */
+export function inferListingKindsFromQuery(q: string): Set<ListingKind> | null {
+  const low = q.toLowerCase();
+  const set = new Set<ListingKind>();
+  if (/\bplots?\b|residential\s+plots?|land\s+parcel/i.test(low)) set.add("plot");
+  if (/\bapartments?\b|\bflats?\b/i.test(low)) set.add("apartment");
+  if (/\bvillas?\b/i.test(low)) set.add("villa");
+  if (set.size === 0) return null;
+  return set;
+}
+
+function projectMatchesListingKinds(project: Project, kinds: Set<ListingKind>): boolean {
+  const k = normalizeListingKind(project);
+  if (k === "other") return kinds.has("other");
+  return kinds.has(k);
+}
+
 function termFreq(doc: string, term: string): number {
   if (!term || !doc) return 0;
   let c = 0;
@@ -181,6 +222,11 @@ export type RagHit = {
 /**
  * Retrieve top-K projects for a natural-language question using lexical BM25 over full listing text.
  */
+function applyListingKindFilter(hits: RagHit[], intentKinds: Set<ListingKind> | null): RagHit[] {
+  if (!intentKinds || intentKinds.size === 0) return hits;
+  return hits.filter((h) => projectMatchesListingKinds(h.project, intentKinds));
+}
+
 export function retrieveProjectsRag(question: string, projects: Project[], topK = 8): RagHit[] {
   const q = question.trim();
   if (!q) return [];
@@ -188,23 +234,27 @@ export function retrieveProjectsRag(question: string, projects: Project[], topK 
   const maxBudgetLakhs = extractMaxBudgetLakhs(q);
   const bhkTokens = extractBhkTokens(q);
   const lowQ = q.toLowerCase();
-  const wantsRera = /\brera\b|registration/i.test(lowQ);
+  const wantsRera = /\brera\b|registration|prma\b|pr\/rera/i.test(lowQ);
+  const intentKinds = inferListingKindsFromQuery(q);
 
   const terms = tokenizeQuery(q);
   if (terms.length === 0) {
     // Fallback: raw substring search on concatenated docs
     const low = q.toLowerCase();
-    return projects
+    let fallback = projects
       .filter((p) => buildDocument(p).includes(low.slice(0, Math.min(low.length, 40))))
       .map((project) => {
         let score = 0.5;
         score += budgetFitBonus(project, maxBudgetLakhs);
         if (bhkTokens.length > 0 && projectMentionsBhk(project, bhkTokens)) score += 0.5;
         score += reraBonus(project, wantsRera);
+        score -= reraMissingPenalty(project, wantsRera);
         return { project, score };
       })
       .sort((a, b) => b.score - a.score)
-      .slice(0, topK);
+      .slice(0, topK * 2);
+    fallback = applyListingKindFilter(fallback, intentKinds).slice(0, topK);
+    return fallback;
   }
 
   const docs = projects.map(buildDocument);
@@ -227,13 +277,16 @@ export function retrieveProjectsRag(question: string, projects: Project[], topK 
       score += 0.5;
     }
     score += reraBonus(project, wantsRera);
+    score -= reraMissingPenalty(project, wantsRera);
     return { project, score };
   });
 
   let out = scored
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score)
-    .slice(0, topK);
+    .slice(0, topK * 2);
+
+  out = applyListingKindFilter(out, intentKinds).slice(0, topK);
 
   if (out.length === 0 && terms.length > 0) {
     const low = question.trim().toLowerCase();
@@ -245,62 +298,159 @@ export function retrieveProjectsRag(question: string, projects: Project[], topK 
         score += budgetFitBonus(project, maxBudgetLakhs);
         if (bhkTokens.length > 0 && projectMentionsBhk(project, bhkTokens)) score += 0.5;
         score += reraBonus(project, wantsRera);
+        score -= reraMissingPenalty(project, wantsRera);
         return { project, score };
       })
       .sort((a, b) => b.score - a.score)
-      .slice(0, topK);
+      .slice(0, topK * 2);
+    out = applyListingKindFilter(out, intentKinds).slice(0, topK);
   }
 
   return out;
 }
 
+function formatReraDisplay(project: Project): string {
+  const r = String(project.rera || "").trim();
+  if (r.length > 3) return r;
+  return "";
+}
+
+function buildProjectFactLines(project: Project): string[] {
+  const kind = normalizeListingKind(project);
+  const typeLabel = project.type?.trim() || (kind === "other" ? "Not specified" : kind.charAt(0).toUpperCase() + kind.slice(1));
+  const lines: string[] = [];
+  lines.push(`Property type: ${typeLabel} — this reply uses only this listing’s fields (no mixing with other projects).`);
+  lines.push(`Location: ${project.location || project.area || "—"}`);
+  lines.push(`Price: ${project.priceRange?.trim() || "Not listed on Propz Realty"}`);
+  lines.push(`Possession: ${project.possession?.trim() || "—"}`);
+  lines.push(`Status: ${project.status?.trim() || "—"}`);
+  const rera = formatReraDisplay(project);
+  lines.push(
+    rera
+      ? `RERA (exactly as stored on Propz Realty): ${rera}`
+      : "RERA: not on file in Propz Realty — confirm on the Karnataka RERA public portal or with the developer.",
+  );
+  if (project.sizes?.trim()) lines.push(`Configuration / sizes: ${project.sizes.trim()}`);
+  return lines;
+}
+
+function detectQuestionFocus(q: string): { rera: boolean; price: boolean; possession: boolean; amenities: boolean } {
+  const low = q.toLowerCase();
+  return {
+    rera: /\brera\b|registration|prma\b|pr\/rera|rera\s*(no|number|id)/i.test(low),
+    price: /\bprice|budget|cost|how much|₹|cr\b|crore|lakh|pricing/i.test(low),
+    possession: /\bpossess|handover|completion|ready to move|move[\s-]?in|occupancy/i.test(low),
+    amenities: /\bameniti|facilities|clubhouse|gym|pool|features\b/i.test(low),
+  };
+}
+
+function formatAmenitiesPreview(project: Project): string {
+  const a = project.amenities || [];
+  if (!a.length) return "Amenities: not listed on Propz Realty for this project.";
+  const sample = a.slice(0, 12).join(", ");
+  return `Amenities (from listing): ${sample}${a.length > 12 ? " …" : ""}`;
+}
+
 /**
  * Generate a short, citation-style answer from retrieval results (template-based, no LLM).
+ * Answers are grounded in each project’s fields — no invented RERA numbers.
  */
 export function synthesizeRagAnswer(question: string, hits: RagHit[]): string {
   const q = question.trim();
   if (!q) {
-    return "Ask about area, budget, BHK, or amenities — for example “2 BHK Whitefield under 2 crore”.";
+    return "Ask about area, budget, BHK, property type (apartment / villa / plot), or RERA — for example “2 BHK Whitefield under 2 crore” or “plots with RERA in Sarjapur”.";
   }
 
   if (hits.length === 0) {
-    return "No projects matched that wording. Try adding an area name (e.g. Whitefield), a budget, or “3 BHK”. You can also use the filters on the Projects page.";
+    return "No projects matched that wording. Try naming an area, budget, BHK, or a property type (apartment, villa, or plot). If you asked for only one type, there may be no matching listings — use the Projects page filters to double-check.";
   }
 
   const maxBudgetLakhs = extractMaxBudgetLakhs(q);
   const bhkTokens = extractBhkTokens(q);
-  const wantsRera = /\brera\b|registration/i.test(q.toLowerCase());
+  const low = q.toLowerCase();
+  const wantsRera = /\brera\b|registration|prma\b|pr\/rera|rera\s*(no|number|id)/i.test(low);
+  const focus = detectQuestionFocus(q);
+  const intentKinds = inferListingKindsFromQuery(q);
 
   const top = hits[0]!;
   const p = top.project;
+
+  /** Single listing in the corpus — answer from that document only (project page assistant). */
+  if (hits.length === 1) {
+    const reraText = formatReraDisplay(p);
+    const kind = normalizeListingKind(p);
+    const kindLabel = kind === "plot" ? "Plot" : kind === "villa" ? "Villa" : kind === "apartment" ? "Apartment" : "Listing";
+    const onlyRera =
+      focus.rera && !focus.price && !focus.possession && !focus.amenities;
+
+    if (onlyRera || (wantsRera && !focus.price && !focus.possession && !focus.amenities)) {
+      if (reraText) {
+        return `${p.name} — ${kindLabel} (${p.type || "type not specified"})\n\nRERA registration (exactly as stored on Propz Realty, not guessed):\n${reraText}\n\nVerify on the official Karnataka RERA website before you decide.`;
+      }
+      return `${p.name} — we do not have a RERA registration number on file for this listing in Propz Realty. Check the developer’s documents or the Karnataka RERA portal with the project name.`;
+    }
+
+    if (focus.price && !focus.possession && !focus.amenities && !focus.rera) {
+      return `${p.name} (${p.type || kindLabel})\n\nPrice on Propz Realty: ${p.priceRange?.trim() || "Not listed — see the project page or ask the developer."}\n\nPricing can change; confirm on the project page.`;
+    }
+
+    if (focus.possession && !focus.rera && !focus.price && !focus.amenities) {
+      return `${p.name} (${p.type || kindLabel})\n\nPossession / timeline on Propz Realty: ${p.possession?.trim() || "Not listed"}\nStatus: ${p.status?.trim() || "—"}`;
+    }
+
+    if (focus.amenities && !focus.rera && !focus.price && !focus.possession) {
+      return `${p.name} (${p.type || kindLabel})\n\n${formatAmenitiesPreview(p)}`;
+    }
+
+    const factBlock = buildProjectFactLines(p).join("\n");
+    const hint =
+      maxBudgetLakhs !== undefined
+        ? `\n\n(Your message mentioned a budget cap — that applies when browsing all projects; this answer is only for ${p.name}.)`
+        : "";
+    const bhkNote =
+      bhkTokens.length > 0
+        ? `\n\nYou asked about ${bhkTokens.join("/").toUpperCase()} BHK — compare with “Configuration / sizes” above and the project page.`
+        : "";
+    return `Here’s what Propz Realty has on file for ${p.name}:\n\n${factBlock}${bhkNote}${hint}`;
+  }
+
+  /** Catalogue search: several projects — show type + exact RERA per row when relevant. */
   const lines = hits.slice(0, 4).map((h, i) => {
     const x = h.project;
     const loc = x.location || x.area || "Bengaluru";
     const price = x.priceRange || "Price on request";
-    const type = x.type ? ` · ${x.type}` : "";
+    const kind = normalizeListingKind(x);
+    const typeStr = x.type?.trim() || kind;
     const st = x.status ? ` · ${x.status}` : "";
-    return `${i + 1}. ${x.name} — ${loc}${type}${st} · ${price}`;
+    const rera = formatReraDisplay(x);
+    const reraBit = wantsRera || focus.rera ? ` · RERA: ${rera || "not on Propz Realty"}` : "";
+    return `${i + 1}. ${x.name} — ${typeStr} · ${loc}${st} · ${price}${reraBit}`;
   });
 
   const hints: string[] = [];
   if (maxBudgetLakhs !== undefined) {
-    hints.push(`budget up to about ₹${maxBudgetLakhs >= 100 ? `${(maxBudgetLakhs / 100).toFixed(2).replace(/\.00$/, "")} Cr` : `${Math.round(maxBudgetLakhs)} L`}`);
+    hints.push(
+      `budget up to about ₹${maxBudgetLakhs >= 100 ? `${(maxBudgetLakhs / 100).toFixed(2).replace(/\.00$/, "")} Cr` : `${Math.round(maxBudgetLakhs)} L`}`,
+    );
   }
   if (bhkTokens.length > 0) {
     hints.push(`${bhkTokens.join(", ").toUpperCase()} configuration`);
   }
+  if (intentKinds && intentKinds.size > 0) {
+    hints.push(`types: ${[...intentKinds].join(", ")}`);
+  }
   if (wantsRera) {
-    hints.push("RERA-listed projects where available");
+    hints.push("RERA numbers are copied from each listing — where missing, we say so");
   }
 
-  const filterNote = hints.length > 0 ? ` (matched: ${hints.join("; ")})` : "";
+  const filterNote = hints.length > 0 ? ` (${hints.join("; ")})` : "";
 
   const why =
     hits.length > 1
-      ? `Closest matches for your search${filterNote}. Top pick: ${p.name}.`
+      ? `Closest matches for your search${filterNote}. Top result: ${p.name}.`
       : `Best match for your search${filterNote}: ${p.name}.`;
 
-  return `${why}\n\n${lines.join("\n")}\n\nTap a project below to see full details, compare, or add to shortlist. Answers use live listing text — verify possession and pricing on the project page.`;
+  return `${why}\n\n${lines.join("\n")}\n\nEach line shows the listing’s own property type and RERA text from Propz Realty — we don’t blend apartments with plots. Tap a project below for full detail; confirm legal and price on the project page.`;
 }
 
 export function buildSearchParamsFromQuestion(question: string): string {

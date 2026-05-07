@@ -2,6 +2,7 @@ import { Home, Search, Heart, Phone, MapPin } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { useState } from "react";
 import WhatsAppLeadGate from "@/components/WhatsAppLeadGate";
+import { trackCta } from "@/lib/ctaTracker";
 
 const BottomNav = () => {
   const location = useLocation();
@@ -22,6 +23,7 @@ const BottomNav = () => {
       <div className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))] right-4 z-50 flex flex-col gap-2.5 md:hidden depth-shell">
         <a
           href={`tel:${phoneNumber}`}
+          onClick={() => trackCta({ ctaType: "call", project: "Bottom Nav" })}
           className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/45 bg-white/68 text-primary shadow-glass backdrop-blur-xl transition-transform hover:scale-105 active:scale-95 depth-card"
           aria-label="Call us"
         >
@@ -29,7 +31,7 @@ const BottomNav = () => {
         </a>
         <button
           type="button"
-          onClick={() => setShowWhatsAppGate(true)}
+          onClick={() => { trackCta({ ctaType: "whatsapp", project: "Bottom Nav" }); setShowWhatsAppGate(true); }}
           className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-glass transition-transform hover:scale-105 active:scale-95 depth-card"
           aria-label="WhatsApp"
         >

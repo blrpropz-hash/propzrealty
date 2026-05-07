@@ -1857,58 +1857,6 @@
     "whatsapp": ""
   },
   {
-    "slug": "mahindra-blossom",
-    "name": "Mahindra Blossom",
-    "developer": "Mahindra Lifespace",
-    "location": "Hope Farm, Whitefield, Bangalore",
-    "area": "Whitefield",
-    "type": "apartment",
-    "status": "New Launch",
-    "priceRange": "₹1.9 Cr Onwards",
-    "pricePerSqft": "₹10,500/sq.ft",
-    "sizes": "2, 3, 3.5, 4 BHK",
-    "units": "750 units",
-    "image": "",
-    "gallery": [],
-    "amenities": [
-      "Swimming Pool",
-      "Clubhouse",
-      "Gym",
-      "Jogging Track",
-      "Children's Play Area",
-      "Landscaped Gardens",
-      "Power Backup",
-      "24/7 Security"
-    ],
-    "description": "Mahindra Blossom at Hope Farm, Whitefield offers 750 premium apartments across 6 towers. Multiple configurations from 2 BHK to 4 BHK. 34 km from Kempegowda International Airport in the heart of Whitefield.",
-    "possession": "2029",
-    "rera": "PRM/KA/RERA/1251/446/PR/250301/008550",
-    "unitConfigs": [
-      {
-        "type": "2 BHK",
-        "size": "~1,100 sq.ft",
-        "price": "₹1.9 Cr Onwards"
-      },
-      {
-        "type": "3 BHK",
-        "size": "~1,400 sq.ft",
-        "price": "₹2.4 Cr Onwards"
-      },
-      {
-        "type": "3.5 BHK",
-        "size": "~1,700 sq.ft",
-        "price": "₹2.8 Cr Onwards"
-      },
-      {
-        "type": "4 BHK",
-        "size": "~2,000 sq.ft",
-        "price": "₹3.2 Cr Onwards"
-      }
-    ],
-    "phone": "8951615151",
-    "whatsapp": "8951615151"
-  },
-  {
     "slug": "merusri-antelopes-villas",
     "name": "Merusri Antelopes Villas",
     "developer": "Merusri Developers",
@@ -2238,7 +2186,7 @@
   },
   {
     "slug": "propz",
-    "name": "Propz",
+    "name": "Propz Realty",
     "developer": "NBR Group",
     "location": "Katamnallur, Whitefield, Bangalore",
     "area": "Sarjapur Road",

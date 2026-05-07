@@ -1,9 +1,31 @@
 const UserActivity = require('../models/UserActivity');
 
-const logUserActivity = async ({ req, action, entityType, entityId, entityName, details, metadata }) => {
+const getClientIp = (req) => {
+  if (!req) return '';
+  const xff = req.headers && req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) {
+    return xff.split(',')[0].trim();
+  }
+  const xrip = req.headers && req.headers['x-real-ip'];
+  if (typeof xrip === 'string' && xrip.trim()) {
+    return xrip.trim();
+  }
+  return String(req.ip || req.socket?.remoteAddress || '').trim();
+};
+
+const sanitizeSessionId = (value) => String(value || '').trim().slice(0, 120);
+
+const logUserActivity = async ({ req, action, entityType, entityId, entityName, details, metadata, actor }) => {
   try {
-    const actorId = req?.user?._id ? String(req.user._id) : null;
-    const actorName = req?.user?.name || 'System';
+    const actorId = actor?.id !== undefined
+      ? (actor.id ? String(actor.id) : null)
+      : (req?.user?._id ? String(req.user._id) : null);
+    const actorName = actor?.name || req?.user?.name || (actorId ? 'User' : 'Guest');
+    const sessionId = sanitizeSessionId(
+      actor?.sessionId !== undefined ? actor.sessionId : (req?.body?.sessionId || req?.headers?.['x-activity-session-id'])
+    );
+    const ipAddress = getClientIp(req);
+    const isAuthenticated = Boolean(actorId);
 
     await UserActivity.create({
       user: actorId,
@@ -14,6 +36,9 @@ const logUserActivity = async ({ req, action, entityType, entityId, entityName, 
       entityName: entityName ? String(entityName) : '',
       details: details ? String(details) : '',
       metadata: metadata && typeof metadata === 'object' ? metadata : {},
+      ipAddress,
+      sessionId,
+      isAuthenticated,
     });
   } catch (error) {
     // Non-blocking by design: activity logging should not fail core API actions.
@@ -23,4 +48,6 @@ const logUserActivity = async ({ req, action, entityType, entityId, entityName, 
 
 module.exports = {
   logUserActivity,
+  getClientIp,
+  sanitizeSessionId,
 };

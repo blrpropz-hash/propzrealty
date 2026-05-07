@@ -28,7 +28,7 @@ export async function sendOTP(phone: string): Promise<{ success: boolean; messag
   // Try sending via Fast2SMS
   try {
     const apiKey = "2fNEX1HSOgs63BKMvbalzdVpUhPcqieZoQY7ILAxjD0J5wRrT9gKpSZm5Lz19dJjPXOW7C2tAyonQfDV";
-    const message = `Your Propz verification code is: ${otp}. Valid for 10 minutes.`;
+    const message = `Your Propz Realty verification code is: ${otp}. Valid for 10 minutes.`;
     
     const formData = new URLSearchParams();
     formData.append("authorization", apiKey);

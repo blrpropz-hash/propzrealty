@@ -3,32 +3,22 @@ import { getProjectById, getProjects, Project } from "@/services/projectService"
 import { projects as staticProjects } from "@/data/projects";
 import { useCompare } from "@/contexts/CompareContext";
 import { useShortlist } from "@/contexts/ShortlistContext";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import BookVisitModal from "@/components/BookVisitModal";
-import Navbar from "@/components/Navbar";
 import { SiteFooter } from "@/components/layout/SiteFooter";
 import WhatsAppLeadGate from "@/components/WhatsAppLeadGate";
 import {
   MapPin, Building, Scaling, Calendar, Shield, GitCompareArrows,
   ArrowLeft, Phone, CheckCircle2, Heart, ChevronRight, Home,
   IndianRupee, Maximize, Users, Star, Sparkles, Share2, ExternalLink,
-  TrendingUp, Video, School, Hospital, Train, Coffee, Trees, Sun, Compass
+  TrendingUp, Video, School, Hospital, Train, Coffee, Trees, Sun, Compass, MessageCircle
 } from "lucide-react";
-import { processImageSrc, processGalleryImages } from "@/lib/imageUtils";
+import { processImageSrc, processGalleryImages, pickProjectOgImageSource, toAbsoluteOgImageUrl } from "@/lib/imageUtils";
 import { toAbsoluteAssetUrl } from "@/lib/absoluteUrl";
-import { applySeo } from "@/lib/seo";
+import { applyJsonLd, applySeo, resetFavicon } from "@/lib/seo";
 import { getProjectUrl } from "@/lib/projectUrl";
+import { trackCta } from "@/lib/ctaTracker";
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
-import {
-  calculateBudgetPlan,
-  estimatePriceInLakh,
-} from "@/lib/projectInsights";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 
 type NearbyCategory = {
   label: string;
@@ -165,13 +155,23 @@ function getSunlightHint(location?: string): { direction: string; note: string }
 }
 
 export default function ProjectDetail() {
-  const { id } = useParams();
+  const { id, slug } = useParams();
   const [searchParams] = useSearchParams();
   const fallbackProjectId = searchParams.get("pid") || "";
-  const projectLookupKey = fallbackProjectId || id;
-  const [project, setProject] = useState<Project | null>(null);
-  const [allProjects, setAllProjects] = useState<Project[]>([]);
-  const [loading, setLoading] = useState(true);
+  const routeIdentifier = slug || id || "";
+  const projectLookupKey = fallbackProjectId || routeIdentifier;
+  const staticProjectInitial =
+    projectLookupKey
+      ? staticProjects.find(
+          (p) =>
+            p.id === projectLookupKey ||
+            p.name.toLowerCase().replace(/\s+/g, "-") === String(routeIdentifier || "").toLowerCase(),
+        ) || null
+      : null;
+
+  const [project, setProject] = useState<Project | null>(staticProjectInitial);
+  const [allProjects, setAllProjects] = useState<Project[]>(staticProjects as Project[]);
+  const [loading, setLoading] = useState(!staticProjectInitial);
   const { addToCompare, removeFromCompare, isInCompare } = useCompare();
   const { isShortlisted, toggleShortlist: toggleProjectShortlist } = useShortlist();
   const [showBookVisit, setShowBookVisit] = useState(false);
@@ -183,11 +183,8 @@ export default function ProjectDetail() {
   const [isTourDragging, setIsTourDragging] = useState(false);
   const [tourDragStartX, setTourDragStartX] = useState(0);
   const [tourPanStart, setTourPanStart] = useState(50);
-  const [showBudgetPlanner, setShowBudgetPlanner] = useState(false);
-  const [downPaymentPct, setDownPaymentPct] = useState(20);
-  const [loanYears, setLoanYears] = useState(20);
-  const [interestRate, setInterestRate] = useState(8.75);
   const [selectedRoomId, setSelectedRoomId] = useState("living");
+  const similarScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -209,7 +206,9 @@ export default function ProjectDetail() {
         // Fallback to static data
         if (projectLookupKey) {
           const staticProject = staticProjects.find(
-            (p) => p.id === projectLookupKey || p.name.toLowerCase().replace(/\s+/g, "-") === String(id || "").toLowerCase(),
+            (p) =>
+              p.id === projectLookupKey ||
+              p.name.toLowerCase().replace(/\s+/g, "-") === String(routeIdentifier || "").toLowerCase(),
           );
           if (staticProject) {
             setProject(staticProject as Project);
@@ -221,22 +220,110 @@ export default function ProjectDetail() {
       }
     };
     fetchData();
-  }, [id, projectLookupKey]);
+  }, [routeIdentifier, projectLookupKey]);
 
   useEffect(() => {
     if (!project) return;
 
+    const apiBase = (import.meta.env.VITE_API_URL || "https://api.propzrealty.in").replace(/\/+$/, "");
+    const siteBase = (import.meta.env.VITE_PUBLIC_URL || "https://propzrealty.in").replace(/\/+$/, "");
+    const rawImage = pickProjectOgImageSource(project);
+    const ogImage = toAbsoluteOgImageUrl(rawImage, { apiBase, siteBase });
+
+    // Canonical URL for this project page (used in og:url and <link rel="canonical">)
+    const projectPath = getProjectUrl(project);
+    const canonicalUrl = projectPath ? `${siteBase}${projectPath}` : undefined;
+
     applySeo({
-      title: project.seoTitle || `${project.name} in ${project.location} | Propz Platform`,
+      title: project.seoTitle || `${project.name} in ${project.location} | Propz Realty`,
       description:
         project.seoDescription ||
         project.description ||
-        `Explore ${project.name} by ${project.developer} in ${project.location}. Get latest pricing, unit options, and book a guided site visit.`,
+        `Explore ${project.name} by ${project.developer || project.builder} in ${project.location}. ${
+          project.type ? `${project.type} project` : "Premium project"
+        }${project.priceRange ? ` starting from ${project.priceRange}` : ""}. Book a free site visit today.`,
       keywords:
         project.seoKeywords && project.seoKeywords.length > 0
           ? project.seoKeywords
-          : [project.name, project.location || "Bengaluru", project.type || "apartment", "site visit"],
+          : [project.name, project.location || "Bengaluru", project.area || "", project.type || "apartment", "site visit", "Propz Realty"].filter(Boolean),
+      ogImage,
+      canonicalUrl,
+      favicon: project.favicon || undefined,
     });
+
+    const projectSchema = {
+      "@context": "https://schema.org",
+      "@type": "Residence",
+      "@id": `${canonicalUrl || `${siteBase}/projects` }#residence`,
+      name: project.name,
+      description:
+        project.seoDescription ||
+        project.description ||
+        `Explore ${project.name} in ${project.location || "Bengaluru"} with Propz Realty.`,
+      image: ogImage ? [ogImage] : undefined,
+      url: canonicalUrl || undefined,
+      address: {
+        "@type": "PostalAddress",
+        addressLocality: project.location || "Bengaluru",
+        addressRegion: "Karnataka",
+        addressCountry: "IN",
+      },
+      numberOfRooms: project.units || undefined,
+      floorSize: project.sizes
+        ? {
+            "@type": "QuantitativeValue",
+            value: project.sizes,
+            unitText: "sq ft",
+          }
+        : undefined,
+      amenityFeature: (project.amenities || []).map((amenity) => ({
+        "@type": "LocationFeatureSpecification",
+        name: amenity,
+        value: true,
+      })),
+      offers: {
+        "@type": "Offer",
+        priceCurrency: "INR",
+        price: project.priceRange || undefined,
+        availability: "https://schema.org/InStock",
+        url: canonicalUrl || undefined,
+      },
+    };
+
+    const breadcrumbSchema = {
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        {
+          "@type": "ListItem",
+          position: 1,
+          name: "Home",
+          item: siteBase,
+        },
+        {
+          "@type": "ListItem",
+          position: 2,
+          name: "Projects",
+          item: `${siteBase}/projects`,
+        },
+        {
+          "@type": "ListItem",
+          position: 3,
+          name: project.name,
+          item: canonicalUrl || `${siteBase}/projects`,
+        },
+      ],
+    };
+
+    applyJsonLd("project-detail", projectSchema);
+    applyJsonLd("project-breadcrumb", breadcrumbSchema);
+
+    // Reset favicon to default when leaving (cleanup on unmount)
+    return () => {
+      resetFavicon();
+      applyJsonLd("project-detail", null);
+      applyJsonLd("project-breadcrumb", null);
+    };
   }, [project]);
 
   if (loading) {
@@ -250,7 +337,6 @@ export default function ProjectDetail() {
   if (!project) {
     return (
       <div className="min-h-screen bg-mesh">
-        <Navbar />
         <div className="container py-20 text-center">
           <h1 className="font-display text-3xl font-bold text-foreground">Project Not Found</h1>
           <p className="text-muted-foreground font-body mt-3">The project you're looking for doesn't exist or has been removed.</p>
@@ -284,7 +370,7 @@ export default function ProjectDetail() {
     `Hi, I'm interested in ${project.name}.${docBlock}\n\nPlease share more details.`
   )}`;
   const shareUrl = `https://wa.me/?text=${encodeURIComponent(
-    `Check out ${project.name} in ${project.location} on Propz!\n${window.location.href}${docBlock}`
+    `Check out ${project.name} in ${project.location} on Propz Realty!\n${window.location.href}${docBlock}`
   )}`;
 
   const statusColor = {
@@ -333,17 +419,20 @@ export default function ProjectDetail() {
     .sort((a, b) => b._score - a._score)
     .slice(0, 3);
 
+  const scrollSimilarProjects = (direction: "left" | "right") => {
+    const el = similarScrollRef.current;
+    if (!el) return;
+    const amount = Math.max(220, Math.floor(el.clientWidth * 0.85));
+    el.scrollBy({ left: direction === "right" ? amount : -amount, behavior: "smooth" });
+  };
+
   const nearbyPlaces = getNearbyPlaces(project.area, project.location);
-  const budgetBasePriceLakh = estimatePriceInLakh(project) || 100;
-  const budgetPlan = calculateBudgetPlan(budgetBasePriceLakh, downPaymentPct, loanYears, interestRate);
   const floorRooms = getFloorPlanRooms(project.type);
   const selectedRoom = floorRooms.find((r) => r.id === selectedRoomId) || floorRooms[0];
   const sunlight = getSunlightHint(project.location || project.area);
 
   return (
     <div className="min-h-screen bg-mesh">
-      <Navbar />
-
       {/* Hero Section */}
       <div className="relative h-[45vh] md:h-[65vh] overflow-hidden">
         <img
@@ -841,16 +930,63 @@ export default function ProjectDetail() {
               </div>
             )}
 
+            {/* Mobile CTA (above Similar Projects) */}
+            <div className="glass-panel space-y-3 p-4 md:hidden">
+              <button
+                onClick={() => { trackCta({ ctaType: "book-visit", project: project?.name }); setShowBookVisit(true); }}
+                className="w-full rounded-xl bg-primary py-3 text-sm font-semibold text-primary-foreground"
+              >
+                Book Site Visit
+              </button>
+              <button
+                type="button"
+                onClick={() => { trackCta({ ctaType: "whatsapp", project: project?.name }); setShowWhatsAppGate(true); }}
+                className="w-full rounded-xl bg-whatsapp py-3 text-sm font-semibold text-primary-foreground"
+              >
+                WhatsApp Us
+              </button>
+              <a
+                href={`tel:+91${phoneNumber}`}
+                onClick={() => trackCta({ ctaType: "call", project: project?.name })}
+                className="flex w-full items-center justify-center rounded-xl border py-3 text-sm font-semibold text-foreground"
+              >
+                Call Now
+              </a>
+            </div>
+
             {/* Similar Projects */}
             {similar.length > 0 && (
               <div>
-                <h2 className="font-display text-xl md:text-2xl font-bold text-foreground mb-5">Similar Projects</h2>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="mb-5 flex items-center justify-between gap-3">
+                  <h2 className="font-display text-xl md:text-2xl font-bold text-foreground">Similar Projects</h2>
+                  <div className="flex items-center gap-2 md:hidden">
+                    <button
+                      type="button"
+                      aria-label="Scroll similar projects left"
+                      onClick={() => scrollSimilarProjects("left")}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-border/70 bg-background text-foreground"
+                    >
+                      <ArrowLeft className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Scroll similar projects right"
+                      onClick={() => scrollSimilarProjects("right")}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-border/70 bg-background text-foreground"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+                <div
+                  ref={similarScrollRef}
+                  className="grid grid-flow-col auto-cols-[86%] gap-4 overflow-x-auto pb-1 snap-x snap-mandatory md:grid-flow-row md:auto-cols-auto md:grid-cols-3 md:overflow-visible"
+                >
                   {similar.map((p, i) => (
                     <Link
                       key={p.id}
                       to={getProjectUrl(p)}
-                      className="group glass-panel animate-fade-in overflow-hidden transition-all duration-300 hover:-translate-y-1 hover:shadow-card-hover"
+                      className="group block w-full snap-start glass-panel animate-fade-in overflow-hidden transition-all duration-300 hover:-translate-y-1 hover:shadow-card-hover"
                       style={{ animationDelay: `${i * 0.1}s` }}
                     >
                       <div className="relative aspect-[16/10] overflow-hidden">
@@ -880,7 +1016,7 @@ export default function ProjectDetail() {
           </div>
 
           {/* Sidebar */}
-          <div className="space-y-4">
+          <div className="hidden space-y-4 lg:block">
             <div className="glass-panel sticky top-20 space-y-5 p-6">
               <div>
                 <p className="text-xs text-muted-foreground font-body uppercase tracking-wider">Starting from</p>
@@ -889,17 +1025,7 @@ export default function ProjectDetail() {
               </div>
 
               <button
-                type="button"
-                onClick={() => setShowBudgetPlanner(true)}
-                className="w-full rounded-xl border border-border/70 bg-background py-3 text-sm font-semibold text-foreground transition-colors hover:border-primary/40 hover:text-primary"
-              >
-                Open Budget Planner
-              </button>
-
-              <div className="h-px bg-border" />
-
-              <button
-                onClick={() => setShowBookVisit(true)}
+                onClick={() => { trackCta({ ctaType: "book-visit", project: project?.name }); setShowBookVisit(true); }}
                 className="w-full py-3.5 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-all shadow-card hover:shadow-card-hover font-body"
               >
                 Book Site Visit
@@ -907,7 +1033,7 @@ export default function ProjectDetail() {
 
               <button
                 type="button"
-                onClick={() => setShowWhatsAppGate(true)}
+                onClick={() => { trackCta({ ctaType: "whatsapp", project: project?.name }); setShowWhatsAppGate(true); }}
                 className="w-full py-3.5 rounded-xl bg-whatsapp text-primary-foreground font-semibold text-sm hover:opacity-90 transition-opacity font-body flex items-center justify-center gap-2"
               >
                 <Phone className="h-4 w-4" /> WhatsApp Us
@@ -916,6 +1042,7 @@ export default function ProjectDetail() {
 
               <a
                 href={`tel:+91${phoneNumber}`}
+                onClick={() => trackCta({ ctaType: "call", project: project?.name })}
                 className="w-full py-3.5 rounded-xl border font-semibold text-sm transition-colors font-body flex items-center justify-center gap-2 text-foreground hover:bg-muted"
               >
                 <Phone className="h-4 w-4 text-primary" /> Call Now
@@ -978,6 +1105,7 @@ export default function ProjectDetail() {
         <div className="grid grid-cols-4 gap-2 rounded-2xl border border-border/60 bg-background/95 p-2 shadow-[0_16px_40px_-18px_rgba(0,0,0,0.38)] backdrop-blur-xl">
           <a
             href={`tel:+91${phoneNumber}`}
+            onClick={() => trackCta({ ctaType: "call", project: project?.name })}
             className="inline-flex flex-col items-center justify-center gap-1 rounded-xl border border-border/70 py-2 text-[11px] font-semibold text-foreground"
           >
             <Phone className="h-4 w-4 text-primary" />
@@ -985,15 +1113,15 @@ export default function ProjectDetail() {
           </a>
           <button
             type="button"
-            onClick={() => setShowWhatsAppGate(true)}
+            onClick={() => { trackCta({ ctaType: "whatsapp", project: project?.name }); setShowWhatsAppGate(true); }}
             className="inline-flex flex-col items-center justify-center gap-1 rounded-xl border border-border/70 py-2 text-[11px] font-semibold text-foreground"
           >
-            <Phone className="h-4 w-4 text-primary" />
+            <MessageCircle className="h-4 w-4 text-primary" />
             WhatsApp
           </button>
           <button
             type="button"
-            onClick={() => setShowBookVisit(true)}
+            onClick={() => { trackCta({ ctaType: "book-visit", project: project?.name }); setShowBookVisit(true); }}
             className="inline-flex flex-col items-center justify-center gap-1 rounded-xl bg-primary py-2 text-[11px] font-semibold text-primary-foreground"
           >
             <Calendar className="h-4 w-4" />
@@ -1013,77 +1141,6 @@ export default function ProjectDetail() {
           </button>
         </div>
       </div>
-
-      <Dialog open={showBudgetPlanner} onOpenChange={setShowBudgetPlanner}>
-        <DialogContent className="max-w-xl">
-          <DialogHeader>
-            <DialogTitle className="font-display text-2xl">Budget Planner</DialogTitle>
-          </DialogHeader>
-
-          <div className="space-y-4">
-            <p className="text-sm text-muted-foreground">
-              Estimate EMI and upfront cost for <span className="font-semibold text-foreground">{project.name}</span>.
-            </p>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <label className="space-y-1">
-                <span className="text-xs font-semibold text-muted-foreground">Down payment %</span>
-                <input
-                  type="number"
-                  min={5}
-                  max={80}
-                  value={downPaymentPct}
-                  onChange={(e) => setDownPaymentPct(Math.max(5, Math.min(80, Number(e.target.value) || 20)))}
-                  className="h-10 w-full rounded-lg border border-border/70 bg-background px-3 text-sm"
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="text-xs font-semibold text-muted-foreground">Loan term (years)</span>
-                <input
-                  type="number"
-                  min={5}
-                  max={35}
-                  value={loanYears}
-                  onChange={(e) => setLoanYears(Math.max(5, Math.min(35, Number(e.target.value) || 20)))}
-                  className="h-10 w-full rounded-lg border border-border/70 bg-background px-3 text-sm"
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="text-xs font-semibold text-muted-foreground">Interest % (pa)</span>
-                <input
-                  type="number"
-                  min={5}
-                  max={15}
-                  step={0.05}
-                  value={interestRate}
-                  onChange={(e) => setInterestRate(Math.max(5, Math.min(15, Number(e.target.value) || 8.75)))}
-                  className="h-10 w-full rounded-lg border border-border/70 bg-background px-3 text-sm"
-                />
-              </label>
-            </div>
-
-            <div className="rounded-xl border border-border/60 bg-muted/20 p-4">
-              <p className="text-xs uppercase tracking-[0.12em] text-muted-foreground">Assumed base price</p>
-              <p className="mt-1 text-sm font-semibold text-foreground">Rs {(budgetBasePriceLakh / 100).toFixed(2)} Cr</p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              <div className="rounded-xl border border-border/60 bg-background p-3">
-                <p className="text-[11px] uppercase tracking-[0.08em] text-muted-foreground">Monthly EMI</p>
-                <p className="mt-1 text-base font-bold text-primary">Rs {(budgetPlan.emi / 1000).toFixed(0)}k</p>
-              </div>
-              <div className="rounded-xl border border-border/60 bg-background p-3">
-                <p className="text-[11px] uppercase tracking-[0.08em] text-muted-foreground">Down payment</p>
-                <p className="mt-1 text-base font-bold text-foreground">Rs {(budgetPlan.downPayment / 100000).toFixed(1)}L</p>
-              </div>
-              <div className="rounded-xl border border-border/60 bg-background p-3">
-                <p className="text-[11px] uppercase tracking-[0.08em] text-muted-foreground">Total upfront</p>
-                <p className="mt-1 text-base font-bold text-foreground">Rs {(budgetPlan.totalUpfront / 100000).toFixed(1)}L</p>
-              </div>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
 
       {showBookVisit && (
         <BookVisitModal

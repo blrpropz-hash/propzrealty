@@ -1,35 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import axios from "axios";
 import {
   Activity,
-  Check,
-  Filter,
   RefreshCw,
-  Trash2,
   Users,
+  Radio,
 } from "lucide-react";
 import AdminLayout from "@/components/admin/AdminLayout";
-import { getApiBaseUrl } from "@/lib/apiBase";
+import { apiClient } from "@/lib/apiClient";
 
-const api = axios.create({ baseURL: getApiBaseUrl() });
-api.interceptors.request.use((config) => {
-  const token = localStorage.getItem("token");
-  if (token) {
-    if (config.headers && typeof (config.headers as { set?: (key: string, value: string) => void }).set === "function") {
-      (config.headers as { set: (key: string, value: string) => void }).set("Authorization", `Bearer ${token}`);
-    } else {
-      config.headers = { Authorization: `Bearer ${token}` } as never;
-    }
-  }
-  return config;
-});
+const api = apiClient;
 
 type AdminUser = {
   _id: string;
   name: string;
   email: string;
   phone?: string;
-  role: "user" | "admin" | "agent";
+  role: "user" | "admin" | "agent" | "developer";
   createdAt?: string;
 };
 
@@ -41,11 +27,20 @@ type UserActivity = {
   entityName?: string;
   details?: string;
   metadata?: Record<string, unknown>;
+  ipAddress?: string;
+  sessionId?: string;
+  isAuthenticated?: boolean;
   createdAt: string;
 };
 
-const ROLE_OPTIONS: Array<AdminUser["role"]> = ["user", "agent", "admin"];
 const ACTION_FILTERS = ["all", "shortlist", "compare", "filter", "site-visit"] as const;
+
+type RealtimeSummary = {
+  activeWindowMinutes: number;
+  activeUsersNow: number;
+  activeGuestsNow: number;
+  topActiveUsers: Array<{ _id: string; userName: string; currentPath: string; lastSeenAt: string }>;
+};
 
 const formatDateTime = (value?: string) => {
   if (!value) {
@@ -76,20 +71,17 @@ const AdminUsers: React.FC = () => {
   const [error, setError] = useState("");
   const [bannerMessage, setBannerMessage] = useState("");
   const [search, setSearch] = useState("");
-  const [roleFilter, setRoleFilter] = useState<"all" | AdminUser["role"]>("all");
   const [activitySearch, setActivitySearch] = useState("");
   const [activityFilter, setActivityFilter] = useState<(typeof ACTION_FILTERS)[number]>("all");
-  const [roleDrafts, setRoleDrafts] = useState<Record<string, AdminUser["role"]>>({});
-  const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
-  const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
   const activitiesRequestSeqRef = useRef(0);
+  const [realtimeSummary, setRealtimeSummary] = useState<RealtimeSummary | null>(null);
 
   useEffect(() => {
     const loadUsers = async () => {
       setLoadingUsers(true);
       setError("");
       try {
-        const res = await api.get("/api/admin/users");
+        const res = await api.get("/admin/users");
         const data: AdminUser[] = res.data?.data || [];
         setUsers(data);
         if (data.length > 0) {
@@ -106,9 +98,27 @@ const AdminUsers: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    const loadRealtimeSummary = async () => {
+      try {
+        const res = await api.get("/admin/realtime/summary");
+        setRealtimeSummary(res.data?.data || null);
+      } catch {
+        setRealtimeSummary(null);
+      }
+    };
+
+    void loadRealtimeSummary();
+    const timer = window.setInterval(() => {
+      void loadRealtimeSummary();
+    }, 30000);
+
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
     const loadProjects = async () => {
       try {
-        const res = await api.get("/api/admin/projects");
+        const res = await api.get("/admin/projects");
         const projects = Array.isArray(res.data?.data) ? res.data.data : [];
 
         const nextMap: Record<string, string> = {};
@@ -142,7 +152,7 @@ const AdminUsers: React.FC = () => {
       setLoadingActivities(true);
       setActivities([]);
       try {
-        const res = await api.get(`/api/admin/users/${selectedUserId}/activities`, {
+        const res = await api.get(`/admin/users/${selectedUserId}/activities`, {
           params: { page: "1", limit: "200" },
         });
         const data: UserActivity[] = res.data?.data || [];
@@ -165,26 +175,13 @@ const AdminUsers: React.FC = () => {
     void loadActivities();
   }, [selectedUserId]);
 
-  useEffect(() => {
-    setRoleDrafts((prev) => {
-      const next = { ...prev };
-      for (const user of users) {
-        if (!next[user._id]) {
-          next[user._id] = user.role;
-        }
-      }
-      return next;
-    });
-  }, [users]);
-
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
     return users
-      .filter((user) => roleFilter === "all" || user.role === roleFilter)
       .filter((user) =>
-      `${user.name} ${user.email} ${user.phone || ""} ${user.role}`.toLowerCase().includes(q),
+      `${user.name} ${user.email} ${user.phone || ""}`.toLowerCase().includes(q),
     );
-  }, [users, search, roleFilter]);
+  }, [users, search]);
 
   const selectedUser = users.find((user) => user._id === selectedUserId);
 
@@ -431,15 +428,13 @@ const AdminUsers: React.FC = () => {
       });
   }, [activityFilter, activitySearch, visibleActivities]);
 
-  const totalAdmins = users.filter((user) => user.role === "admin").length;
-  const totalAgents = users.filter((user) => user.role === "agent").length;
-  const totalCustomers = users.filter((user) => user.role === "user").length;
+  const totalCustomers = users.length;
 
   const refreshUsers = async () => {
     setLoadingUsers(true);
     setError("");
     try {
-      const res = await api.get("/api/admin/users");
+      const res = await api.get("/admin/users");
       const data: AdminUser[] = res.data?.data || [];
       setUsers(data);
       if (data.length > 0 && !data.find((item) => item._id === selectedUserId)) {
@@ -452,50 +447,6 @@ const AdminUsers: React.FC = () => {
     }
   };
 
-  const updateUserRole = async (user: AdminUser) => {
-    const nextRole = roleDrafts[user._id];
-    if (!nextRole || nextRole === user.role) {
-      return;
-    }
-
-    setUpdatingUserId(user._id);
-    setBannerMessage("");
-    try {
-      const res = await api.put(`/api/admin/user/${user._id}`, { role: nextRole });
-      const updatedUser = res.data?.data as AdminUser;
-      setUsers((prev) => prev.map((item) => (item._id === user._id ? updatedUser : item)));
-      setBannerMessage(`Updated role for ${updatedUser.name} to ${updatedUser.role}.`);
-    } catch {
-      setBannerMessage(`Failed to update role for ${user.name}.`);
-      setRoleDrafts((prev) => ({ ...prev, [user._id]: user.role }));
-    } finally {
-      setUpdatingUserId(null);
-    }
-  };
-
-  const removeUser = async (user: AdminUser) => {
-    const confirmed = window.confirm(`Delete user ${user.name}? This action cannot be undone.`);
-    if (!confirmed) {
-      return;
-    }
-
-    setDeletingUserId(user._id);
-    setBannerMessage("");
-    try {
-      await api.delete(`/api/admin/user/${user._id}`);
-      setUsers((prev) => prev.filter((item) => item._id !== user._id));
-      if (selectedUserId === user._id) {
-        const fallback = users.find((item) => item._id !== user._id);
-        setSelectedUserId(fallback?._id || "");
-      }
-      setBannerMessage(`Deleted user ${user.name}.`);
-    } catch {
-      setBannerMessage(`Could not delete ${user.name}.`);
-    } finally {
-      setDeletingUserId(null);
-    }
-  };
-
   return (
     <AdminLayout>
       <div className="space-y-6">
@@ -503,7 +454,7 @@ const AdminUsers: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h1 className="text-3xl font-bold tracking-tight">Users Command Center</h1>
-              <p className="text-sm text-gray-600 mt-1">Manage roles, monitor engagement history, and operate your user base from one console.</p>
+              <p className="text-sm text-gray-600 mt-1">Customer users only. Monitor per-user activity and live presence.</p>
             </div>
             <button
               onClick={refreshUsers}
@@ -517,20 +468,20 @@ const AdminUsers: React.FC = () => {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           <div className="rounded-xl border bg-white p-4">
-            <p className="text-xs uppercase tracking-wide text-gray-500">Total Users</p>
+            <p className="text-xs uppercase tracking-wide text-gray-500">Total Customers</p>
             <p className="mt-2 text-2xl font-bold text-gray-900">{users.length}</p>
           </div>
           <div className="rounded-xl border bg-white p-4">
-            <p className="text-xs uppercase tracking-wide text-gray-500">Customers</p>
-            <p className="mt-2 text-2xl font-bold text-blue-700">{totalCustomers}</p>
+            <p className="text-xs uppercase tracking-wide text-gray-500">Active Now</p>
+            <p className="mt-2 text-2xl font-bold text-emerald-700">{realtimeSummary?.activeUsersNow ?? 0}</p>
           </div>
           <div className="rounded-xl border bg-white p-4">
-            <p className="text-xs uppercase tracking-wide text-gray-500">Agents</p>
-            <p className="mt-2 text-2xl font-bold text-emerald-700">{totalAgents}</p>
+            <p className="text-xs uppercase tracking-wide text-gray-500">Guests Active</p>
+            <p className="mt-2 text-2xl font-bold text-amber-700">{realtimeSummary?.activeGuestsNow ?? 0}</p>
           </div>
           <div className="rounded-xl border bg-white p-4">
-            <p className="text-xs uppercase tracking-wide text-gray-500">Admins</p>
-            <p className="mt-2 text-2xl font-bold text-purple-700">{totalAdmins}</p>
+            <p className="text-xs uppercase tracking-wide text-gray-500">Live Window</p>
+            <p className="mt-2 text-2xl font-bold text-blue-700">{realtimeSummary?.activeWindowMinutes ?? 5}m</p>
           </div>
         </div>
 
@@ -548,20 +499,6 @@ const AdminUsers: React.FC = () => {
                 className="w-full text-sm outline-none"
               />
             </div>
-            <div className="flex items-center gap-2">
-              <Filter size={15} className="text-gray-400" />
-              <select
-                value={roleFilter}
-                onChange={(event) => setRoleFilter(event.target.value as "all" | AdminUser["role"])}
-                className="w-full border rounded-lg px-3 py-2 text-sm bg-white"
-              >
-                <option value="all">All roles</option>
-                <option value="user">Users</option>
-                <option value="agent">Agents</option>
-                <option value="admin">Admins</option>
-              </select>
-            </div>
-
             {loadingUsers ? (
               <p className="text-sm text-gray-500">Loading users...</p>
             ) : filteredUsers.length === 0 ? (
@@ -581,7 +518,7 @@ const AdminUsers: React.FC = () => {
                         <p className="font-medium text-sm">{user.name}</p>
                         <p className="text-xs text-gray-500 mt-1">{user.email}</p>
                       </div>
-                      <span className="px-2 py-0.5 rounded-full bg-gray-100 capitalize text-xs">{user.role}</span>
+                        <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 capitalize text-xs">{user.role}</span>
                     </div>
                     <div className="mt-2 text-xs text-gray-400">{user.phone || "No phone"}</div>
                     <div className="mt-1 text-[11px] text-gray-400">Joined {formatDateTime(user.createdAt)}</div>
@@ -601,37 +538,12 @@ const AdminUsers: React.FC = () => {
                     <h2 className="text-xl font-semibold">{selectedUser.name}</h2>
                     <p className="text-sm text-gray-500">{selectedUser.email}</p>
                     <p className="text-xs text-gray-400 mt-1">{selectedUser.phone || "No phone"}</p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <select
-                      value={roleDrafts[selectedUser._id] || selectedUser.role}
-                      onChange={(event) =>
-                        setRoleDrafts((prev) => ({ ...prev, [selectedUser._id]: event.target.value as AdminUser["role"] }))
-                      }
-                      disabled={updatingUserId === selectedUser._id}
-                      className="rounded-lg border px-3 py-2 text-sm bg-white"
-                    >
-                      {ROLE_OPTIONS.map((role) => (
-                        <option key={role} value={role}>{role}</option>
-                      ))}
-                    </select>
-                    <button
-                      onClick={() => updateUserRole(selectedUser)}
-                      disabled={updatingUserId === selectedUser._id || (roleDrafts[selectedUser._id] || selectedUser.role) === selectedUser.role}
-                      className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-                    >
-                      <Check size={14} />
-                      Save Role
-                    </button>
-                    <button
-                      onClick={() => removeUser(selectedUser)}
-                      disabled={deletingUserId === selectedUser._id || selectedUser.role === "admin"}
-                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
-                      title={selectedUser.role === "admin" ? "Delete via another admin account only" : "Delete user"}
-                    >
-                      <Trash2 size={14} />
-                      Delete
-                    </button>
+                    {realtimeSummary?.topActiveUsers?.find((entry) => entry._id === selectedUser._id) ? (
+                      <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                        <Radio size={11} />
+                        Live now
+                      </p>
+                    ) : null}
                   </div>
                 </div>
 
@@ -693,7 +605,18 @@ const AdminUsers: React.FC = () => {
                           <p className="text-sm font-medium text-gray-900">{renderActivityText(item)}</p>
                           <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-gray-500">{item.action}</span>
                         </div>
-                        <p className="text-xs text-gray-400">{formatDateTime(item.createdAt)}</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-xs text-gray-400">{formatDateTime(item.createdAt)}</p>
+                          {item.ipAddress ? (
+                            <span className="rounded bg-white px-1.5 py-0.5 text-[11px] text-gray-500">IP {item.ipAddress}</span>
+                          ) : null}
+                          {item.sessionId ? (
+                            <span className="rounded bg-white px-1.5 py-0.5 text-[11px] text-gray-500">Session {item.sessionId.slice(0, 12)}</span>
+                          ) : null}
+                          <span className={`rounded px-1.5 py-0.5 text-[11px] ${item.isAuthenticated ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>
+                            {item.isAuthenticated ? "Logged-in" : "Guest"}
+                          </span>
+                        </div>
                       </div>
                     ))}
                   </div>
