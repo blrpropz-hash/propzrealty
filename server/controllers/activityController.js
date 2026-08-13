@@ -2,10 +2,8 @@ const UserActivity = require('../models/UserActivity');
 const ActiveSession = require('../models/ActiveSession');
 
 const parsePagination = (query) => {
-  const page = Math.max(parseInt(query.page, 10) || 1, 1);
-  const limit = Math.max(parseInt(query.limit, 10) || 20, 1);
-  const skip = (page - 1) * limit;
-  return { page, limit, skip };
+  const { parseSafePagination } = require('../utils/adminRequestValidation');
+  return parseSafePagination(query, { defaultLimit: 20, maxLimit: 100 });
 };
 
 const buildFilter = (query, overrides = {}) => {

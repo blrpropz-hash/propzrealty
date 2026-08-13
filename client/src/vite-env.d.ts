@@ -24,6 +24,9 @@ interface ImportMetaEnv {
   readonly VITE_FIREBASE_APP_ID?: string;
   readonly VITE_FIREBASE_MEASUREMENT_ID?: string;
 
+  /** GA4 Measurement ID (e.g. G-C3V6CYMQEX). Defaults in code if unset. */
+  readonly VITE_GA4_MEASUREMENT_ID?: string;
+
   /** Public Calendly booking URL for expert meeting CTA embed. */
   readonly VITE_CALENDLY_EXPERT_MEETING_URL?: string;
 }

@@ -8,20 +8,48 @@ import { getAuthChangeEventName, getStoredUser, isSiteUserLoggedIn } from "@/ser
 import { submitLead } from "@/services/leadService";
 import { createPublicLead } from "@/services/publicLeadService";
 import { isOtpBypassEnabled } from "@/lib/featureFlags";
-import { apiClient } from "@/lib/apiClient";
+import { bookSiteVisit, bookSiteVisitsBatch } from "@/services/siteVisitService";
 import { requestOtp, verifyOtp } from "@/services/otpService";
 import { markSiteVisitBookingComplete, SITE_VISIT_THANK_YOU_PATH } from "@/lib/siteVisitThankYou";
+import { trackScheduleSuccess } from "@/lib/metaEvents";
+import { DataConsentField, validateDataConsent } from "@/components/marketing/DataConsentField";
+import {
+  MODAL_PORTAL_BODY,
+  MODAL_PORTAL_HEADER,
+  MODAL_PORTAL_PANEL,
+  MODAL_PORTAL_ROOT,
+} from "@/lib/modalLayout";
+
+export type BookVisitProject = {
+  projectId?: string;
+  projectName: string;
+  projectLocation?: string;
+};
 
 interface BookVisitModalProps {
   projectName: string;
   projectId?: string;
   projectLocation?: string;
+  /** When set, books one site visit per project (shortlist area booking). */
+  batchProjects?: BookVisitProject[];
   onClose: () => void;
 }
 
 type Step = "form" | "otp";
 
-export default function BookVisitModal({ projectName, projectId, projectLocation, onClose }: BookVisitModalProps) {
+export default function BookVisitModal({
+  projectName,
+  projectId,
+  projectLocation,
+  batchProjects,
+  onClose,
+}: BookVisitModalProps) {
+  const visitTargets: BookVisitProject[] =
+    batchProjects && batchProjects.length > 0
+      ? batchProjects
+      : [{ projectId, projectName, projectLocation }];
+
+  const dateInputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const location = useLocation();
   const [step, setStep] = useState<Step>("form");
@@ -35,7 +63,24 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [resendCountdown, setResendCountdown] = useState(0);
+  const [dataConsent, setDataConsent] = useState(false);
   const resendTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const fireScheduleMeta = () => {
+    trackScheduleSuccess({
+      projectName,
+      visitDate: date,
+      visitTime: time,
+      visitType: projectId ? "site_visit" : "visit_request",
+      phone,
+      name,
+      project: {
+        id: projectId,
+        name: projectName,
+        location: projectLocation,
+      },
+    });
+  };
 
   const redirectToThankYou = () => {
     markSiteVisitBookingComplete();
@@ -117,6 +162,7 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
       }
     }
     if (!time) errs.time = "Time is required";
+    if (!hasCustomerAuth) validateDataConsent(dataConsent, errs);
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
@@ -161,7 +207,8 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
   };
 
   const submitVisitOrLead = async () => {
-    if (!projectId) {
+    const canBookSiteVisit = visitTargets.some((t) => Boolean(t.projectId));
+    if (!canBookSiteVisit) {
       await submitLead({
         name,
         phone,
@@ -176,7 +223,27 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
       throw new Error("Authentication required for booking");
     }
 
-    await apiClient.post("/site-visits", { projectId, projectName, location: projectLocation, date, time });
+    if (visitTargets.length > 1) {
+      await bookSiteVisitsBatch(
+        visitTargets.map((p) => ({
+          projectId: p.projectId,
+          projectName: p.projectName,
+          location: p.projectLocation || projectLocation,
+        })),
+        date,
+        time,
+      );
+      return;
+    }
+
+    const single = visitTargets[0];
+    await bookSiteVisit({
+      projectId: single.projectId,
+      projectName: single.projectName,
+      location: single.projectLocation || projectLocation,
+      date,
+      time,
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -198,20 +265,24 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
             location: projectLocation || "Website",
           });
         } else {
-          await createPublicLead({
-            name: name.trim(),
-            phone,
-            source: "Site Visit",
-            projectInterested: projectName,
-            note: [
-              "Site visit request (OTP bypass)",
-              `Preferred date: ${date}`,
-              `Preferred time: ${time}`,
-              projectId ? `Project id: ${projectId}` : "",
-            ]
-              .filter(Boolean)
-              .join("\n"),
-          });
+          await createPublicLead(
+            {
+              name: name.trim(),
+              phone,
+              source: "Site Visit",
+              projectInterested: projectName,
+              note: [
+                "Site visit request (OTP bypass)",
+                `Preferred date: ${date}`,
+                `Preferred time: ${time}`,
+                projectId ? `Project id: ${projectId}` : "",
+              ]
+                .filter(Boolean)
+                .join("\n"),
+            },
+            { trackLead: false },
+          );
+          fireScheduleMeta();
         }
         redirectToThankYou();
         return;
@@ -223,6 +294,7 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
       }
 
       await submitVisitOrLead();
+      fireScheduleMeta();
       redirectToThankYou();
     } catch (error: unknown) {
       console.error("Submit Error:", error);
@@ -233,20 +305,26 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
   };
 
   const modalContent = (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className={MODAL_PORTAL_ROOT}>
       <div className="absolute inset-0 bg-foreground/60 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative bg-card rounded-2xl shadow-hero w-full max-w-md overflow-hidden animate-fade-in">
-        <div className="flex items-center justify-between p-5 border-b">
+      <div className={`liquid-glass-panel ${MODAL_PORTAL_PANEL}`}>
+        <div className={MODAL_PORTAL_HEADER}>
           <div>
-            <h3 className="font-display text-lg font-bold text-foreground">Book Site Visit</h3>
-            <p className="text-sm text-muted-foreground font-body mt-0.5">{projectName}</p>
+            <h3 className="font-display text-lg font-bold text-foreground">
+              {visitTargets.length > 1 ? `Book ${visitTargets.length} Site Visits` : "Book Site Visit"}
+            </h3>
+            <p className="text-sm text-muted-foreground font-body mt-0.5">
+              {visitTargets.length > 1
+                ? visitTargets.map((p) => p.projectName).join(" · ")
+                : projectName}
+            </p>
           </div>
           <button onClick={onClose} className="p-2 rounded-full hover:bg-muted transition-colors">
             <X className="h-5 w-5 text-muted-foreground" />
           </button>
         </div>
 
-        <div className="p-5">
+        <div className={MODAL_PORTAL_BODY}>
           {!hasCustomerAuth && step === "form" && projectId && (
             <div className="mb-4 rounded-xl border border-primary/15 bg-primary/5 p-4">
               <h4 className="font-semibold text-foreground">Login required for site visit booking</h4>
@@ -325,12 +403,40 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
                   <label className="flex items-center gap-2 text-sm font-medium text-foreground font-body mb-1.5">
                     <Calendar className="h-4 w-4 text-primary" /> Date
                   </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const el = dateInputRef.current;
+                      if (el?.showPicker) {
+                        el.showPicker();
+                      } else {
+                        el?.focus();
+                        el?.click();
+                      }
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl border bg-background px-4 py-3 text-left text-sm text-foreground"
+                  >
+                    <span className={date ? "" : "text-muted-foreground"}>
+                      {date
+                        ? new Date(`${date}T12:00:00`).toLocaleDateString("en-IN", {
+                            day: "numeric",
+                            month: "short",
+                            year: "numeric",
+                          })
+                        : "Tap to pick date"}
+                    </span>
+                    <Calendar className="h-4 w-4 shrink-0 text-primary" />
+                  </button>
                   <input
+                    ref={dateInputRef}
                     type="date"
                     value={date}
                     onChange={(e) => setDate(e.target.value)}
+                    onInput={(e) => setDate((e.target as HTMLInputElement).value)}
                     min={todayDate}
-                    className="w-full px-4 py-3 rounded-xl border bg-background text-foreground text-sm"
+                    className="sr-only"
+                    tabIndex={-1}
+                    aria-hidden
                   />
                   {errors.date && <p className="text-xs text-destructive mt-1">{errors.date}</p>}
                 </div>
@@ -365,6 +471,14 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
                   {errors.time && <p className="text-xs text-destructive mt-1">{errors.time}</p>}
                 </div>
               </div>
+              {!hasCustomerAuth ? (
+                <DataConsentField
+                  id="book-visit-consent"
+                  checked={dataConsent}
+                  onCheckedChange={setDataConsent}
+                  error={errors.consent}
+                />
+              ) : null}
               <button
                 type="submit"
                 disabled={loading}
@@ -433,6 +547,7 @@ export default function BookVisitModal({ projectName, projectId, projectLocation
                   // Step 2: submit booking / lead
                   try {
                     await submitVisitOrLead();
+                    fireScheduleMeta();
                     redirectToThankYou();
                   } catch (bookingErr) {
                     console.error("Booking submit:", bookingErr);

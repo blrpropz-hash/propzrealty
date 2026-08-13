@@ -1,9 +1,9 @@
-const envOrigin =
-  typeof import.meta.env.VITE_SITE_ORIGIN === "string" ? import.meta.env.VITE_SITE_ORIGIN.trim().replace(/\/+$/, "") : "";
+import { DEFAULT_SITE_ORIGIN, getSiteOrigin } from "@/lib/siteUrl";
 
-export const SITE_ORIGIN = envOrigin || "https://propz.in";
+/** @deprecated Prefer `getSiteOrigin()` or `buildCanonicalUrl()` from `@/lib/siteUrl`. */
+export const SITE_ORIGIN = getSiteOrigin() || DEFAULT_SITE_ORIGIN;
 
 export const ABOUT_PAGE_TITLE = "About Propz Realty | Developer-direct real estate in Bengaluru";
 
 export const ABOUT_PAGE_DESCRIPTION =
-  "Propz Realty is a buyer-first platform for developer-direct listings: browse, compare, and enquire with zero brokerage and no paid rankings.";
+  "Propz Realty is a buyer-first advisory for developer-direct listings in Bengaluru: discover verified homes, connect with a Property Advisor, and receive a personalized match.";

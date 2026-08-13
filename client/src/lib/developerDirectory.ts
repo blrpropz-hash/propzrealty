@@ -1,5 +1,22 @@
 import type { Project } from "@/services/projectService";
 
+/** Official Lodha Preferred Partner mark — used for all Lodha developer surfaces */
+export const LODHA_PREFERRED_PARTNER_LOGO = "/partners/lodha-preferred-partner.png";
+
+export function isLodhaDeveloper(name: string): boolean {
+  return /\blodha\b/i.test(String(name || "").trim());
+}
+
+/** Prefer partner brand art when available; otherwise project cover. */
+export function resolveDeveloperCoverImage(
+  developerName: string,
+  projectCover?: string,
+): string | undefined {
+  if (isLodhaDeveloper(developerName)) return LODHA_PREFERRED_PARTNER_LOGO;
+  const cover = String(projectCover || "").trim();
+  return cover || undefined;
+}
+
 /** URL-safe slug from developer / builder display name */
 export function slugifyDeveloperName(name: string): string {
   const s = name
@@ -18,7 +35,7 @@ export type DeveloperSummary = {
   coverImage?: string;
 };
 
-function primaryDeveloperName(p: Project): string {
+export function getPrimaryDeveloperName(p: Project): string {
   const raw = (p.developer || p.builder || "").trim();
   if (raw) return raw;
   if (p.developerId && typeof p.developerId === "object" && "name" in p.developerId) {
@@ -32,7 +49,7 @@ export function buildDeveloperSummaries(projects: Project[]): DeveloperSummary[]
   const byName = new Map<string, Project[]>();
 
   for (const p of projects) {
-    const name = primaryDeveloperName(p);
+    const name = getPrimaryDeveloperName(p);
     if (!name) continue;
     if (!byName.has(name)) byName.set(name, []);
     byName.get(name)!.push(p);
@@ -57,7 +74,7 @@ export function buildDeveloperSummaries(projects: Project[]): DeveloperSummary[]
       name,
       projectCount: list.length,
       areas: areas.sort((a, b) => a.localeCompare(b)),
-      coverImage: list[0]?.image,
+      coverImage: resolveDeveloperCoverImage(name, list[0]?.image),
     });
   }
 
@@ -66,7 +83,7 @@ export function buildDeveloperSummaries(projects: Project[]): DeveloperSummary[]
 
 export function getProjectsForDeveloperName(name: string, projects: Project[]): Project[] {
   const target = name.trim().toLowerCase();
-  return projects.filter((p) => primaryDeveloperName(p).toLowerCase() === target);
+  return projects.filter((p) => getPrimaryDeveloperName(p).toLowerCase() === target);
 }
 
 export function findDeveloperBySlug(slug: string, projects: Project[]): DeveloperSummary | null {

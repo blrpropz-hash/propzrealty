@@ -18,6 +18,11 @@ const projectSchema = new mongoose.Schema(
       unique: true,
       sparse: true,
     },
+    /** Old slugs which should continue to resolve to this project (SEO-safe). */
+    previousSlugs: {
+      type: [String],
+      default: [],
+    },
     location: {
       type: String,
       required: [true, 'Location is required'],
@@ -132,6 +137,70 @@ const projectSchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    /** Optional override — empty = derived from public project URL. */
+    canonicalUrl: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    /** Optional social share image — empty = cover image. */
+    ogImage: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    /** Optional JSON-LD override (stringified object/array). Empty = auto schema. */
+    schemaMarkup: {
+      type: String,
+      default: '',
+    },
+    /** Custom FAQs for project detail page (SEO / rich results). Empty = frontend defaults. */
+    faqs: {
+      type: [
+        {
+          question: { type: String, default: '', trim: true },
+          answer: { type: String, default: '', trim: true },
+        },
+      ],
+      default: [],
+    },
+    /** Structured specs shown on project detail (label / value). */
+    specifications: {
+      type: [
+        {
+          label: { type: String, default: '', trim: true },
+          value: { type: String, default: '', trim: true },
+        },
+      ],
+      default: [],
+    },
+    /** Connectivity highlights (label / value), e.g. Metro 2 km. */
+    connectivity: {
+      type: [
+        {
+          label: { type: String, default: '', trim: true },
+          value: { type: String, default: '', trim: true },
+        },
+      ],
+      default: [],
+    },
+    /** Per-project nearby places; empty = area presets on public site. */
+    nearbyPlaces: {
+      type: [
+        {
+          category: { type: String, default: '', trim: true },
+          name: { type: String, default: '', trim: true },
+          distance: { type: String, default: '', trim: true },
+        },
+      ],
+      default: [],
+    },
+    /** Homepage curation flags (CMS pins — public falls back to heuristics when unset). */
+    isFeatured: { type: Boolean, default: false },
+    isTrending: { type: Boolean, default: false },
+    isLuxury: { type: Boolean, default: false },
+    isReadyToMove: { type: Boolean, default: false },
+    isNewLaunch: { type: Boolean, default: false },
     favicon: {
       type: String,
       default: '',
@@ -150,7 +219,27 @@ const projectSchema = new mongoose.Schema(
             default: '',
             trim: true,
           },
+          superBuiltUp: {
+            type: String,
+            default: '',
+            trim: true,
+          },
+          carpetArea: {
+            type: String,
+            default: '',
+            trim: true,
+          },
           price: {
+            type: String,
+            default: '',
+            trim: true,
+          },
+          floorPlanUrl: {
+            type: String,
+            default: '',
+            trim: true,
+          },
+          floorPlanAlt: {
             type: String,
             default: '',
             trim: true,
@@ -164,6 +253,55 @@ const projectSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
+    /** Optional exact public name (cards, hero, headings). Falls back to formatted `name`. */
+    publicDisplayName: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    /** Hero banner H1 — long SEO title shown exactly as entered. Overrides publicDisplayName on hero only. */
+    heroTitle: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    /** Per-section titles, leads, FAQ intro, expert body — editable in admin. */
+    detailSections: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {},
+    },
+    /**
+     * Block-based page layout (enterprise CMS). Additive — default mode "legacy"
+     * keeps existing detailSections rendering until admin publishes blocks.
+     */
+    pageLayout: {
+      type: mongoose.Schema.Types.Mixed,
+      default: () => ({ version: 1, mode: 'legacy', blocks: [], nav: [], seo: {} }),
+    },
+    /**
+     * Dedicated Master Plan module (not floor plans).
+     * Public section shows only when enabled and images/pdf exist.
+     */
+    masterPlan: {
+      type: mongoose.Schema.Types.Mixed,
+      default: () => ({
+        enabled: false,
+        title: '',
+        description: '',
+        images: [],
+        pdfUrl: '',
+      }),
+    },
+    /** Hero strip labels/values (Starting Price, Configuration, etc.). Empty = auto from project fields. */
+    highlightItems: {
+      type: [
+        {
+          label: { type: String, default: '', trim: true },
+          value: { type: String, default: '', trim: true },
+        },
+      ],
+      default: [],
+    },
     amenities: {
       type: [String],
       default: [],
@@ -174,6 +312,16 @@ const projectSchema = new mongoose.Schema(
     },
     // 360 image URL rendered directly in-app (no third-party embed required)
     virtualTour: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    youtubeUrl: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    instagramReelUrl: {
       type: String,
       default: '',
       trim: true,

@@ -1,18 +1,19 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, lazy, Suspense } from "react";
 import { Link } from "react-router-dom";
 import { getProjects, Project } from "@/services/projectService";
 import { projects as staticProjects } from "@/data/projects";
-import { useCompare } from "@/contexts/CompareContext";
 import { useShortlist } from "@/contexts/ShortlistContext";
 import { AppPageShell } from "@/components/layout/AppPageShell";
 import { SiteFooter } from "@/components/layout/SiteFooter";
-import { MapPin, Building2, Heart, GitCompareArrows, Trash2, ArrowRight, CalendarDays, Layers3, Building, CheckCircle2 } from "lucide-react";
+import { MapPin, Building2, Heart, Trash2, ArrowRight, CalendarDays, Layers3, Building, CheckCircle2 } from "lucide-react";
 import { processImageSrc } from "@/lib/imageUtils";
 import { getProjectUrl } from "@/lib/projectUrl";
+import { getProjectPublicName } from "@/lib/projectDetailSections";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getProjectEffectiveArea } from "@/lib/mapLocation";
-import BookVisitModal from "@/components/BookVisitModal";
 import { applySeo } from "@/lib/seo";
+
+const CustomSearchModal = lazy(() => import("@/components/leads/CustomSearchModal"));
 
 const STATUS_STYLES: Record<string, { dot: string; text: string; bg: string }> = {
   "Ready to Move": { dot: "bg-emerald-500", text: "text-emerald-700", bg: "bg-emerald-50 border-emerald-200/70" },
@@ -31,27 +32,18 @@ const toLocationKey = (project: Project) => {
 
 export default function Shortlist() {
   const [projects, setProjects] = useState<Project[]>([]);
-  const { addToCompare, removeFromCompare, isInCompare } = useCompare();
   const { shortlistIds, shortlistLoading, removeShortlist } = useShortlist();
   const [activeLocation, setActiveLocation] = useState("");
-  const [showBookVisit, setShowBookVisit] = useState(false);
-  const [bookingLocation, setBookingLocation] = useState("");
-  const [bookingProjects, setBookingProjects] = useState<Project[]>([]);
+  const [showAdvisor, setShowAdvisor] = useState(false);
+  const [advisorLocation, setAdvisorLocation] = useState("");
 
   useEffect(() => {
     applySeo({
       title: "Shortlist | Propz Realty",
       description: "Review and manage your shortlisted properties before taking the next step.",
       canonicalUrl: "https://propzrealty.in/shortlist",
+      robots: "noindex, nofollow",
     });
-
-    let robots = document.head.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
-    if (!robots) {
-      robots = document.createElement("meta");
-      robots.name = "robots";
-      document.head.appendChild(robots);
-    }
-    robots.content = "noindex, nofollow";
   }, []);
 
   useEffect(() => {
@@ -99,9 +91,8 @@ export default function Shortlist() {
 
   const openAreaBooking = (location: string, locationProjects: Project[]) => {
     if (!locationProjects.length) return;
-    setBookingLocation(location);
-    setBookingProjects(locationProjects);
-    setShowBookVisit(true);
+    setAdvisorLocation(location);
+    setShowAdvisor(true);
   };
 
   useEffect(() => {
@@ -128,7 +119,7 @@ export default function Shortlist() {
                 <img
                   src={processImageSrc(project.image)}
                   alt={project.imageAlt || project.name}
-                  className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
+                  className="h-full w-full object-cover object-center"
                   loading="lazy"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-transparent" />
@@ -142,7 +133,9 @@ export default function Shortlist() {
                   </span>
                   <p className="truncate text-[11px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">{project.developer}</p>
                 </div>
-                <h3 className="mt-3 line-clamp-1 font-display text-lg font-bold leading-tight text-foreground">{project.name}</h3>
+                <h3 className="mt-3 line-clamp-1 font-display text-lg font-bold leading-tight text-foreground">
+                  {getProjectPublicName(project)}
+                </h3>
                 <div className="mt-2.5 flex items-center gap-3 text-[13px] text-muted-foreground">
                   <span className="flex min-w-0 items-center gap-1.5">
                     <MapPin className="h-3.5 w-3.5 shrink-0 text-primary/70" />
@@ -156,31 +149,23 @@ export default function Shortlist() {
                 <div className="my-4 border-t border-border/40" />
                 <div className="flex items-end justify-between">
                   <div>
-                    <p className="text-[11px] uppercase tracking-[0.08em] text-muted-foreground">Starting from</p>
-                    <p className="mt-0.5 font-display text-xl font-bold text-primary">{project.priceRange}</p>
+                    <p className="text-[11px] uppercase tracking-[0.08em] text-muted-foreground">
+                      Configuration
+                    </p>
+                    <p className="mt-0.5 font-display text-xl font-bold text-primary">
+                      {project.sizes || project.type || "View details"}
+                    </p>
                   </div>
-                  <span className="rounded-full bg-muted px-3 py-1 text-[12px] font-medium text-muted-foreground">{project.pricePerSqft}</span>
                 </div>
               </div>
             </Link>
-            <div className="grid grid-cols-2 gap-2 px-5 pb-5">
+            <div className="grid grid-cols-1 gap-2 px-5 pb-5">
               <button
                 onClick={() => handleRemoveShortlist(project.id || "")}
                 className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-destructive/25 bg-destructive/5 px-4 py-2.5 text-sm font-semibold text-destructive transition-colors hover:bg-destructive hover:text-white"
               >
                 <Trash2 className="h-4 w-4" />
                 Remove
-              </button>
-              <button
-                onClick={() => isInCompare(project.id || "") ? removeFromCompare(project.id || "") : addToCompare(project)}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-sm font-semibold transition-colors ${
-                  isInCompare(project.id || "")
-                    ? "bg-primary text-white"
-                    : "border border-border/60 text-foreground hover:border-primary/40 hover:text-primary"
-                }`}
-              >
-                <GitCompareArrows className="h-4 w-4" />
-                {isInCompare(project.id || "") ? "Added" : "Compare"}
               </button>
             </div>
           </article>
@@ -204,7 +189,7 @@ export default function Shortlist() {
 
         <h2 className="font-display text-2xl font-semibold leading-tight text-foreground md:text-3xl">{location}</h2>
         <p className="max-w-2xl text-sm leading-relaxed text-foreground/80 md:text-base">
-          Book one slot and cover shortlisted projects in this area in the same visit plan.
+          Share this shortlist with a Propz advisor — we curate guided visits only for homes that fit your personal match.
         </p>
 
         <div className="rounded-xl border border-border/60 bg-background/90 p-3.5">
@@ -243,12 +228,12 @@ export default function Shortlist() {
             className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 sm:py-2.5 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <CalendarDays className="h-4 w-4" />
-            Book Site Visit
+            Talk to Advisor
           </button>
 
           <div className="mt-2 border-t border-border/60 pt-2">
             <p className="text-xs text-muted-foreground">
-              Same booking form and confirmation flow as project detail.
+              An advisor will coordinate guided visits for your shortlisted homes.
             </p>
           </div>
         </div>
@@ -399,13 +384,22 @@ export default function Shortlist() {
         )}
       </main>
 
-      {showBookVisit && bookingProjects.length > 0 ? (
-        <BookVisitModal
-          projectId={bookingProjects[0]?.id || bookingProjects[0]?._id}
-          projectName={bookingProjects.map((p) => p.name).join(", ")}
-          projectLocation={bookingLocation}
-          onClose={() => setShowBookVisit(false)}
-        />
+      {showAdvisor ? (
+        <Suspense fallback={null}>
+          <CustomSearchModal
+            open={showAdvisor}
+            onClose={() => setShowAdvisor(false)}
+            context={{
+              leadSource: "Shortlist - Talk to Advisor",
+              pageType: "shortlist",
+              location: advisorLocation,
+              projectName: advisorLocation ? `Shortlist · ${advisorLocation}` : "Shortlist",
+              submitLabel: "Talk to Advisor",
+              successMessage: "Our Property Expert will contact you shortly.",
+            }}
+            onSuccess={() => setShowAdvisor(false)}
+          />
+        </Suspense>
       ) : null}
 
       <SiteFooter className="mt-auto" />

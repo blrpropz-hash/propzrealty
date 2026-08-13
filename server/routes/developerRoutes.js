@@ -1,8 +1,12 @@
 const express = require('express');
 const multer = require('multer');
 const { uploadMimeFileFilter } = require('../config/uploadMime');
-const { authLimiter } = require('../middleware/rateLimiters');
+const { authLimiter, authAccountLimiter, uploadLimiter, expensiveOpLimiter } = require('../middleware/rateLimiters');
 const { verifyDeveloperToken, verifyToken, isAdmin } = require('../middleware/authMiddleware');
+const {
+  requireValidMediaUpload,
+  requireValidBrochureUpload,
+} = require('../middleware/uploadContentValidation');
 const { uploadFile } = require('../controllers/uploadController');
 const {
   loginDeveloper,
@@ -22,13 +26,27 @@ const upload = multer({
   fileFilter: uploadMimeFileFilter,
 });
 
-router.post('/login', authLimiter, loginDeveloper);
+router.post('/login', authLimiter, authAccountLimiter, loginDeveloper);
 router.get('/projects', verifyDeveloperToken, getDeveloperProjects);
 router.post('/projects', verifyDeveloperToken, createDeveloperProject);
 router.put('/projects/:id', verifyDeveloperToken, updateDeveloperProject);
-router.post('/upload', verifyDeveloperToken, upload.single('file'), uploadFile);
+router.post(
+  '/upload',
+  verifyDeveloperToken,
+  uploadLimiter,
+  upload.single('file'),
+  requireValidMediaUpload,
+  uploadFile
+);
 
-router.post('/extract-brochure', verifyDeveloperToken, upload.single('brochure'), extractFromBrochure);
+router.post(
+  '/extract-brochure',
+  verifyDeveloperToken,
+  expensiveOpLimiter,
+  upload.single('brochure'),
+  requireValidBrochureUpload,
+  extractFromBrochure
+);
 
 router.get('/list', verifyToken, isAdmin, listDevelopers);
 router.post('/create', verifyToken, isAdmin, createDeveloper);

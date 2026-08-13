@@ -1,0 +1,101 @@
+═══════════════════════════════════════════════════════════════════
+PROPZ GOOGLE DOC — BLANK TEMPLATE (copy BELOW the dashed line only)
+═══════════════════════════════════════════════════════════════════
+
+HOW TO USE (writers)
+1. File → Make a copy of this structure into a NEW Google Doc.
+2. Fill every [PLACEHOLDER]. Keep SECTION HEADINGS exactly as written.
+3. Use Google Docs Bold (Ctrl/Cmd+B) on prices, BHK sizes, and key SEO phrases.
+   Import converts Bold → **markdown** on the live site.
+4. Share: Anyone with the link → Viewer.
+5. Admin → Projects → Edit → paste link → Import from Google Doc → Save.
+6. Still upload in admin: cover, gallery, floor-plan images, brochure, maps, amenity chips.
+
+DO NOT
+- Rename section headings (Floor Plans and Pricing, Amenities & Lifestyle, etc.)
+- Put the whole FAQ answer on a new line without a clear question ending in ?
+- Skip Meta Title / Meta Description
+
+OPTIONAL: You may write Meta Title (58 chars): … — char count is ignored by import.
+
+───────────────────────────────────────────────────────────────────
+START COPYING FROM HERE ↓
+───────────────────────────────────────────────────────────────────
+
+Slug url generator - [area]/[project-slug-with-bhk-and-locality]
+
+Meta Title: Buy [2 & 3 BHK] at [Project Name] [Area] | Propz Realty
+
+Meta Description: Explore [configs] at [Project Name] in [Area], Bengaluru. Price, floor plans, amenities, location & FAQs. Book a free site visit with Propz Realty.
+
+Project Details of [Project Name] [configs] in [Area] Bangalore
+
+[TAGLINE — short, memorable. Example: Spacious Living Beside the Tech Corridor]
+
+[About paragraph 1 — what it is, developer, location, RERA, scale, starting price. Bold key phrases like 3 BHK and 4 BHK apartments and area names.]
+
+[About paragraph 2 — who it suits, layouts, USPs, nearby landmarks.]
+
+[About paragraph 3 — possession / status honesty + site visit CTA.]
+
+Floor Plans and Pricing
+
+[Project Name] — [configs] in [Area], Bengaluru
+
+[Pricing overview paragraph. Bold prices like ₹1.54 Cr onwards and sizes like 1,590 sq ft.]
+
+Configuration	Size (sq ft)	Price
+3 BHK + 3T	1590	₹X.XX Cr onwards
+3 BHK + 3T	1786	₹X.XX Cr onwards
+4 BHK + 4T	2145	₹X.XX Cr onwards
+
+(Use a real Google Docs table OR one line per cell in order: Configuration, Size, Price, then each row’s three cells. Import rebuilds bullets automatically.)
+
+Amenities & Lifestyle
+
+[One-line amenities tagline.]
+
+[Paragraph 1 — clubhouse, pool, gym, security. Bold 45+ amenities style counts.]
+
+[Paragraph 2 — lifestyle extras, families, specs.]
+
+Location & Neighbourhood
+
+[One-line location hook.]
+
+[Paragraph 1 — exact address area, IT parks, roads. Bold locality + corridor names.]
+
+[Paragraph 2 — social infra + honest commute / access notes.]
+
+About [Developer Name]
+
+[Paragraph 1 — founder / year / focus.]
+
+[Paragraph 2 — other projects on this corridor + verify track record.]
+
+FAQs — [Project Name]
+
+Where is [Project Name] located? [Full answer on the SAME line after the question.]
+
+What configurations and prices are available? [Answer with sizes and prices.]
+
+What is the possession date? [Answer.]
+
+What amenities does [Project Name] offer? [Answer.]
+
+Is [Project Name] RERA registered? [Answer with RERA number.]
+
+[Optional extra SEO question ending with ?] [Answer on same line.]
+
+(You can also use:
+Q1. Question here?
+Ans. Answer here
+— both styles import correctly.)
+
+Expert Opinion
+
+[Paragraph 1 — clearest strengths for end-users / investors.]
+
+[Paragraph 2 — who should buy.]
+
+[Paragraph 3 — honest caveats to verify on site.]

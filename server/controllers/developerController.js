@@ -5,6 +5,10 @@ const Project = require('../models/Project');
 const User = require('../models/User');
 const { appendProjectSheet } = require('../utils/googleSheets');
 const { setAuthCookie } = require('../lib/authCookie');
+const {
+  DEVELOPER_PROJECT_FIELDS,
+  pickAllowedProjectFields,
+} = require('../lib/projectWriteAllowlist');
 
 const createDeveloperToken = (developer) =>
   jwt.sign(
@@ -99,15 +103,13 @@ const loginDeveloper = async (req, res, next) => {
 
 const createDeveloper = async (req, res, next) => {
   try {
-    const name = String(req.body?.name || '').trim();
-    const username = String(req.body?.username || '').trim().toLowerCase();
-    const password = String(req.body?.password || '');
+    const { parseDeveloperCreateBody } = require('../utils/adminRequestValidation');
+    const parsed = parseDeveloperCreateBody(req.body);
+    if (!parsed.ok) {
+      return next({ statusCode: 400, message: 'Validation failed', errors: parsed.errors });
+    }
 
-    const errors = [];
-    if (!name) errors.push('Name is required');
-    if (!username) errors.push('Username is required');
-    if (!password || password.length < 6) errors.push('Password must be at least 6 characters');
-    if (errors.length) return next({ statusCode: 400, message: 'Validation failed', errors });
+    const { name, username, password } = parsed.value;
 
     const existsInUsers = await User.findOne({ username });
     const existsInDevelopers = await Developer.findOne({ username });
@@ -130,7 +132,7 @@ const createDeveloper = async (req, res, next) => {
     await Developer.findOneAndUpdate(
       { username },
       { $set: { name, username, password } },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
 
     return res.status(201).json({ message: 'Developer created', data: sanitizeUserDeveloper(userDeveloper) });
@@ -141,23 +143,22 @@ const createDeveloper = async (req, res, next) => {
 
 const deleteDeveloper = async (req, res, next) => {
   try {
+    const { isValidMongoId } = require('../utils/authInputValidation');
     const rawId = String(req.params?.id || '').trim();
-    if (!rawId) {
-      return next({ statusCode: 400, message: 'Developer id is required', errors: [] });
+    if (!isValidMongoId(rawId)) {
+      return next({ statusCode: 400, message: 'Validation failed', errors: ['Invalid developer id'] });
     }
 
     let deleted = null;
 
-    if (mongoose.Types.ObjectId.isValid(rawId)) {
-      deleted = await User.findOneAndDelete({ _id: rawId, role: 'developer' });
-      if (!deleted) {
-        deleted = await Developer.findByIdAndDelete(rawId);
-        if (deleted) {
-          await User.deleteOne({ username: deleted.username, role: 'developer' });
-        }
-      } else {
-        await Developer.deleteOne({ username: deleted.username });
+    deleted = await User.findOneAndDelete({ _id: rawId, role: 'developer' });
+    if (!deleted) {
+      deleted = await Developer.findByIdAndDelete(rawId);
+      if (deleted) {
+        await User.deleteOne({ username: deleted.username, role: 'developer' });
       }
+    } else {
+      await Developer.deleteOne({ username: deleted.username });
     }
 
     if (!deleted) {
@@ -200,8 +201,109 @@ const listDevelopers = async (_req, res, next) => {
   }
 };
 
+/**
+ * Admin helper: group projects by developer/builder display name
+ * (no portal accounts — name cleanup only).
+ */
+const listDeveloperNameGroups = async (req, res, next) => {
+  try {
+    const q = String(req.query?.search || '').trim().toLowerCase();
+    const projects = await Project.find({})
+      .select('name developer builder slug approvalStatus isPublished')
+      .sort({ name: 1 })
+      .lean();
+
+    const groups = new Map();
+
+    for (const project of projects) {
+      const raw = String(project.developer || project.builder || '').trim();
+      if (!raw) continue;
+      const key = raw.toLowerCase();
+      if (!groups.has(key)) {
+        groups.set(key, {
+          name: raw,
+          projectCount: 0,
+          projects: [],
+        });
+      }
+      const group = groups.get(key);
+      group.projectCount += 1;
+      if (group.projects.length < 40) {
+        group.projects.push({
+          _id: String(project._id),
+          name: project.name || '',
+          slug: project.slug || '',
+          approvalStatus: project.approvalStatus || 'approved',
+          isPublished: project.isPublished !== false,
+        });
+      }
+    }
+
+    let data = Array.from(groups.values()).sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+    );
+
+    if (q) {
+      data = data.filter(
+        (g) =>
+          g.name.toLowerCase().includes(q) ||
+          g.projects.some((p) => String(p.name || '').toLowerCase().includes(q))
+      );
+    }
+
+    return res.status(200).json({ data, totalNames: data.length });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/** Bulk-correct developer/builder string across all matching projects. */
+const renameDeveloperName = async (req, res, next) => {
+  try {
+    const from = String(req.body?.from || '').trim();
+    const to = String(req.body?.to || '').trim();
+
+    if (!from) {
+      return next({ statusCode: 400, message: 'Current developer name is required', errors: [] });
+    }
+    if (!to) {
+      return next({ statusCode: 400, message: 'Corrected developer name is required', errors: [] });
+    }
+    if (from === to) {
+      return next({ statusCode: 400, message: 'New name is the same as the current name', errors: [] });
+    }
+
+    const [devResult, builderResult] = await Promise.all([
+      Project.updateMany({ developer: from }, { $set: { developer: to } }),
+      Project.updateMany({ builder: from }, { $set: { builder: to } }),
+    ]);
+
+    const matched =
+      Math.max(devResult.matchedCount || 0, builderResult.matchedCount || 0) ||
+      Math.max(devResult.n || 0, builderResult.n || 0);
+    const modified =
+      (devResult.modifiedCount || 0) +
+      (builderResult.modifiedCount || 0) ||
+      (devResult.nModified || 0) + (builderResult.nModified || 0);
+
+    return res.status(200).json({
+      message: `Updated developer name to "${to}"`,
+      data: {
+        from,
+        to,
+        matchedProjects: matched,
+        fieldsUpdated: modified,
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
 const buildDeveloperProjectPayload = async (body, { developerId, isCreate, existingProjectId = null }) => {
-  const payload = { ...body };
+  // Explicit allowlist — never spread req.body (blocks approval/publish/ownership injection).
+  const payload = pickAllowedProjectFields(body || {}, DEVELOPER_PROJECT_FIELDS);
+
   payload.name = String(payload.name || payload.title || '').trim();
   payload.title = payload.name;
   payload.builder = String(payload.builder || payload.developer || '').trim() || 'Developer Listing';
@@ -210,17 +312,33 @@ const buildDeveloperProjectPayload = async (body, { developerId, isCreate, exist
   payload.priceRange = String(payload.priceRange || payload.price || '').trim();
   payload.price = payload.priceRange;
   payload.description = String(payload.description || '').trim();
-  payload.brochureUrl = String(payload.brochureUrl || '').trim();
-  payload.costSheetUrl = String(payload.costSheetUrl || '').trim();
+  if (payload.publicDisplayName !== undefined) {
+    payload.publicDisplayName = String(payload.publicDisplayName || '').trim();
+  }
+  if (payload.detailSections !== undefined && payload.detailSections && typeof payload.detailSections === 'object') {
+    payload.detailSections = payload.detailSections;
+  } else {
+    delete payload.detailSections;
+  }
+  if (payload.brochureUrl !== undefined) {
+    payload.brochureUrl = String(payload.brochureUrl || '').trim();
+  }
+  if (payload.costSheetUrl !== undefined) {
+    payload.costSheetUrl = String(payload.costSheetUrl || '').trim();
+  }
   payload.amenities = toArray(payload.amenities);
   payload.images = toArray(payload.images && payload.images.length ? payload.images : payload.gallery);
   payload.gallery = toArray(payload.gallery);
   payload.galleryAlts = toArray(payload.galleryAlts);
   payload.seoKeywords = toArray(payload.seoKeywords);
+  if (payload.submittedByName !== undefined) {
+    payload.submittedByName = String(payload.submittedByName || '').trim();
+  }
+
+  // Server-owned workflow fields — developers cannot set these via the body.
   payload.createdBy = 'developer';
   payload.developerId = developerId;
-  payload.submittedByName = String(payload.submittedByName || '').trim();
-  payload.approvalStatus = String(payload.approvalStatus || 'draft').toLowerCase() === 'approved' ? 'approved' : 'draft';
+  payload.approvalStatus = 'draft';
   payload.isPublished = false;
 
   if (!payload.name || !payload.location || !payload.priceRange) {
@@ -358,6 +476,12 @@ const extractBrochure = async (req, res, next) => {
       return next({ statusCode: 400, message: 'Brochure file is required', errors: [] });
     }
 
+    const { validateMulterFile, BROCHURE_KINDS } = require('../utils/fileContentValidation');
+    validateMulterFile(req.file, {
+      allowedKinds: BROCHURE_KINDS,
+      coerceMimeFromExtension: true,
+    });
+
     const isPdf = req.file.mimetype === 'application/pdf';
     const text = isPdf
       ? await extractWithPdf(req.file.buffer)
@@ -397,8 +521,12 @@ module.exports = {
   createDeveloper,
   deleteDeveloper,
   listDevelopers,
+  listDeveloperNameGroups,
+  renameDeveloperName,
   getDeveloperProjects,
   createDeveloperProject,
   updateDeveloperProject,
   extractBrochure,
+  // Exported for security unit tests (allowlist / self-approval).
+  buildDeveloperProjectPayload,
 };

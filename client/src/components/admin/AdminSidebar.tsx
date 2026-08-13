@@ -14,18 +14,34 @@ import {
   UserPlus,
   Table2,
   Activity,
+  FileText,
+  BookOpen,
+  Globe,
+  Images,
+  FolderOpen,
+  LayoutTemplate,
+  Files,
+  Layers,
 } from "lucide-react";
 
 const navItems = [
   { to: "/admin/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { to: "/admin/projects", label: "Projects", icon: Package },
+  { to: "/admin/media", label: "Media Library", icon: FolderOpen },
+  { to: "/admin/homepage", label: "Homepage Builder", icon: LayoutTemplate },
+  { to: "/admin/pages", label: "Pages", icon: Files },
+  { to: "/admin/cms-pages", label: "CMS Pages", icon: Layers },
+  { to: "/admin/hero-slides", label: "Homepage Banners", icon: Images },
+  { to: "/admin/seo-pages", label: "SEO Pages", icon: FileText },
+  { to: "/admin/blogs", label: "Blog", icon: BookOpen },
   { to: "/admin/add-project", label: "Add Project", icon: Plus },
   { to: "/admin/sheets", label: "Google Sheets", icon: Table2 },
   { to: "/admin/users", label: "Users", icon: UserCircle },
   { to: "/admin/activities", label: "User Actions", icon: Activity },
-  { to: "/admin/developers", label: "Developers", icon: UserPlus },
+  { to: "/admin/developers", label: "Builders", icon: UserPlus },
+  { to: "/admin/visitors", label: "Visitors", icon: Globe },
   { to: "/admin/call-tracks", label: "Call clicks", icon: Phone },
-  { to: "/admin/settings", label: "Site Settings", icon: Settings },
+  { to: "/admin/settings", label: "Website Settings", icon: Settings },
 ] as const;
 
 const AdminSidebar: React.FC = () => {
@@ -40,14 +56,17 @@ const AdminSidebar: React.FC = () => {
   const isActive = (path: string) => {
     const isExactMatch = location.pathname === path;
     const isNestedProjectEdit = path === "/admin/projects" && location.pathname.startsWith("/admin/edit-project/");
-    return isExactMatch || isNestedProjectEdit;
+    const isNestedPagesEdit = path === "/admin/pages" && location.pathname.startsWith("/admin/pages/");
+    const isNestedCmsPagesEdit =
+      path === "/admin/cms-pages" && location.pathname.startsWith("/admin/cms-pages/");
+    return isExactMatch || isNestedProjectEdit || isNestedPagesEdit || isNestedCmsPagesEdit;
   };
 
   return (
     <aside className="sticky top-0 z-20 flex h-screen w-64 shrink-0 flex-col border-r border-border/60 bg-card/85 shadow-soft backdrop-blur-xl">
       <div className="border-b border-border/60 px-5 py-6">
         <h1 className="text-lg font-semibold tracking-tight">Propz Realty Admin</h1>
-        <p className="mt-1 text-xs text-muted-foreground leading-relaxed">Listings and users</p>
+        <p className="mt-1 text-xs text-muted-foreground leading-relaxed">Projects, banners, SEO, blogs & more</p>
       </div>
 
       <nav className="flex-1 space-y-1 overflow-y-auto p-3">

@@ -1,3 +1,4 @@
+const { isProduction } = require('../config/env');
 const { getClientIp, isRecaptchaEnabled, verifyRecaptchaToken } = require('../utils/recaptcha');
 
 const getTokenFromRequest = (req) => {
@@ -8,7 +9,19 @@ const getTokenFromRequest = (req) => {
 
 const requireRecaptcha = (expectedAction) => async (req, res, next) => {
   try {
-    if (!isRecaptchaEnabled()) return next();
+    if (!isRecaptchaEnabled()) {
+      // Production: fail closed — never silently skip bot checks on auth/lead surfaces.
+      if (isProduction) {
+        console.error(
+          `[recaptcha] RECAPTCHA_SECRET_KEY missing in production — blocking "${expectedAction}"`,
+        );
+        return res.status(503).json({
+          message: 'Security verification is not configured. Please try again later.',
+        });
+      }
+      // Development / non-production: allow local flows without keys.
+      return next();
+    }
 
     const token = getTokenFromRequest(req);
     if (!token) {

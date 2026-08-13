@@ -1,4 +1,8 @@
-const { isProduction } = require('../config/env');
+const {
+  GENERIC_SERVER_MESSAGE,
+  toSafeClientError,
+  redactForLog,
+} = require('../utils/safeClientError');
 
 const notFound = (_req, res) => {
   return res.status(404).json({
@@ -10,7 +14,7 @@ const notFound = (_req, res) => {
 const errorHandler = (err, _req, res, _next) => {
   if (err && err.message === 'Origin not allowed by CORS') {
     return res.status(403).json({
-      message: err.message,
+      message: 'Origin not allowed by CORS',
       errors: [],
     });
   }
@@ -24,7 +28,7 @@ const errorHandler = (err, _req, res, _next) => {
     }
 
     return res.status(400).json({
-      message: err.message || 'Upload failed',
+      message: 'Upload failed',
       errors: [],
     });
   }
@@ -41,32 +45,18 @@ const errorHandler = (err, _req, res, _next) => {
     });
   }
 
-  if (err && err.name === 'ValidationError') {
-    return res.status(400).json({
-      message: 'Validation failed',
-      errors: Object.values(err.errors).map((item) => item.message),
-    });
+  const safe = toSafeClientError(err);
+
+  if (safe.statusCode >= 500) {
+    console.error('Unhandled server error:', redactForLog(err));
+    if (err && err.stack) {
+      console.error(err.stack);
+    }
   }
 
-  if (err && err.code === 11000) {
-    return res.status(409).json({
-      message: 'Duplicate value error',
-      errors: Object.keys(err.keyValue || {}).map((key) => `${key} already exists`),
-    });
-  }
-
-  const statusCode = err.statusCode || 500;
-
-  if (statusCode >= 500) {
-    console.error('Unhandled server error:', err);
-  }
-
-  const defaultMessage = statusCode >= 500 ? 'Server Error' : (err.message || 'Request failed');
-  const message = isProduction && statusCode >= 500 ? 'Internal server error' : defaultMessage;
-
-  return res.status(statusCode).json({
-    message,
-    errors: Array.isArray(err.errors) ? err.errors : [],
+  return res.status(safe.statusCode).json({
+    message: safe.message || GENERIC_SERVER_MESSAGE,
+    errors: Array.isArray(safe.errors) ? safe.errors : [],
   });
 };
 

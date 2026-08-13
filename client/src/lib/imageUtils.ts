@@ -184,3 +184,6 @@ export function pickProjectOgImageSource(project: {
   }
   return undefined;
 }
+
+/** Use on <img> for project covers, gallery, and heroes — fills frame, centered crop. */
+export const PROJECT_IMAGE_CLASS = "h-full w-full object-cover object-center";

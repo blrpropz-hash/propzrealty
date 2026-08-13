@@ -2,16 +2,17 @@ const express = require('express');
 const crypto = require('crypto');
 const User = require('../models/User');
 const jwt = require('jsonwebtoken');
-const { otpRequestLimiter, otpVerifyLimiter } = require('../middleware/rateLimiters');
+const { otpRequestLimiter, otpRequestAccountLimiter, otpVerifyLimiter, otpVerifyAccountLimiter } = require('../middleware/rateLimiters');
 const { requireRecaptcha } = require('../middleware/recaptchaMiddleware');
 const { getFirebaseAdmin } = require('../config/firebaseAdmin');
 const { appendUserSheet } = require('../utils/googleSheets');
 const { setAuthCookie } = require('../lib/authCookie');
 const { isValidUsername, normalizeUsername } = require('../utils/usernameRules');
+const { parseFirebaseVerifyBody, normalizePhoneDigits } = require('../utils/authInputValidation');
 
 const router = express.Router();
 
-const normalizePhone = (raw) => String(raw || '').replace(/\D/g, '').slice(-10);
+const normalizePhone = (raw) => normalizePhoneDigits(raw);
 
 const createToken = (user) =>
   jwt.sign(
@@ -48,7 +49,7 @@ const sanitizeUser = (user) => ({
   createdAt: user.createdAt,
 });
 
-router.post('/request', otpRequestLimiter, async (req, res, next) => {
+router.post('/request', otpRequestLimiter, otpRequestAccountLimiter, async (req, res, next) => {
   try {
     return res.status(410).json({
       message: 'This endpoint is disabled. Use Firebase phone authentication from client.',
@@ -58,7 +59,7 @@ router.post('/request', otpRequestLimiter, async (req, res, next) => {
   }
 });
 
-router.post('/verify', otpVerifyLimiter, async (req, res, next) => {
+router.post('/verify', otpVerifyLimiter, otpVerifyAccountLimiter, async (req, res, next) => {
   try {
     return res.status(410).json({
       message: 'This endpoint is disabled. Use /verify-firebase.',
@@ -68,16 +69,25 @@ router.post('/verify', otpVerifyLimiter, async (req, res, next) => {
   }
 });
 
-router.post('/verify-firebase', otpVerifyLimiter, requireRecaptcha('otp_verify'), async (req, res, next) => {
+router.post(
+  '/verify-firebase',
+  otpVerifyLimiter,
+  otpVerifyAccountLimiter,
+  requireRecaptcha('otp_verify'),
+  async (req, res, next) => {
   try {
-    const { idToken, name, phone, mode, password, username } = req.body || {};
     // mode: 'login'  → existing users only; reject if not found
     // mode: 'signup' → OTP + username + password (no email)
     // mode: undefined → legacy behaviour (upsert, random password if none)
-
-    if (!idToken) {
-      return res.status(400).json({ message: 'idToken is required' });
+    const parsed = parseFirebaseVerifyBody(req.body);
+    if (!parsed.ok) {
+      return res.status(400).json({
+        message: 'Validation failed',
+        errors: parsed.errors,
+      });
     }
+
+    const { idToken, name, phone, mode, password, username } = parsed.value;
 
     let admin;
     try {
@@ -116,27 +126,26 @@ router.post('/verify-firebase', otpVerifyLimiter, requireRecaptcha('otp_verify')
     }
 
     const normalizedPhone = normalizePhone(decoded.phone_number);
-    const requestPhone = normalizePhone(phone);
+    const requestPhone = phone ? normalizePhone(phone) : '';
 
     if (requestPhone && requestPhone !== normalizedPhone) {
       return res.status(400).json({ message: 'Phone mismatch in verification request' });
     }
 
-    const trimmedPassword = String(password || '').trim();
+    const trimmedPassword = password ? String(password) : '';
 
-    if (mode === 'signup') {
-      if (!trimmedPassword || trimmedPassword.length < 6) {
-        return res.status(400).json({ message: 'Password must be at least 6 characters.' });
-      }
-      if (!isValidUsername(username)) {
-        return res.status(400).json({
-          message: 'Username must be 3–32 characters: lowercase letters, numbers, and underscores only.',
-        });
-      }
+    if (mode === 'signup' && !isValidUsername(username)) {
+      return res.status(400).json({
+        message: 'Username must be 3–32 characters: lowercase letters, numbers, and underscores only.',
+      });
     }
 
     const email = `${normalizedPhone}@otp.propz.local`;
     const normalizedUsername = mode === 'signup' ? normalizeUsername(username) : '';
+    const resolvedName =
+      (name && String(name).trim()) ||
+      String(decoded.name || '').trim() ||
+      'User';
 
     let user = await User.findOne({ phone: normalizedPhone });
     let isNewUser = false;
@@ -155,18 +164,18 @@ router.post('/verify-firebase', otpVerifyLimiter, requireRecaptcha('otp_verify')
           return res.status(409).json({ message: 'Username already taken' });
         }
         user = await User.create({
-          name: String(name || decoded.name || 'User').trim() || 'User',
+          name: resolvedName,
           username: normalizedUsername,
           phone: normalizedPhone,
           email,
-          password: trimmedPassword,
+          password: trimmedPassword || crypto.randomBytes(18).toString('hex'),
           role: 'user',
         });
         isNewUser = true;
       } else {
         const userPassword = trimmedPassword || crypto.randomBytes(18).toString('hex');
         user = await User.create({
-          name: String(name || decoded.name || 'User').trim() || 'User',
+          name: resolvedName,
           phone: normalizedPhone,
           email,
           password: userPassword,
@@ -185,7 +194,7 @@ router.post('/verify-firebase', otpVerifyLimiter, requireRecaptcha('otp_verify')
       if (mode === 'signup') {
         if (user.username && user.username !== normalizedUsername) {
           return res.status(400).json({
-            message: 'This mobile number is already registered. Log in with your username and password.',
+            message: 'This mobile number is already registered. Log in with OTP instead.',
           });
         }
         const conflict = await User.findOne({ username: normalizedUsername, _id: { $ne: user._id } });
@@ -200,8 +209,10 @@ router.post('/verify-firebase', otpVerifyLimiter, requireRecaptcha('otp_verify')
           user.name = String(name).trim();
           changed = true;
         }
-        user.password = trimmedPassword;
-        changed = true;
+        if (trimmedPassword) {
+          user.password = trimmedPassword;
+          changed = true;
+        }
       } else if (trimmedPassword) {
         user.password = trimmedPassword;
         changed = true;

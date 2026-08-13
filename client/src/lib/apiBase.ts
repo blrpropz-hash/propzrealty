@@ -8,6 +8,7 @@
  */
 export const DEFAULT_PRODUCTION_API_ORIGIN = "https://api.propzrealty.in";
 
+
 export function getApiBaseUrl(): string {
   const raw = import.meta.env.VITE_API_URL;
   if (typeof raw === "string" && raw.trim()) {

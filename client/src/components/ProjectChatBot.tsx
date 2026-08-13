@@ -7,6 +7,8 @@ import { getProjectUrl } from "@/lib/projectUrl";
 import { trackUserActivity } from "@/services/authService";
 import { getProjects, type Project } from "@/services/projectService";
 import WhatsAppLeadGate from "@/components/WhatsAppLeadGate";
+import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { getWhatsAppHref } from "@/lib/siteSettings";
 
 type SearchMode = "balanced" | "family" | "investment";
 type BudgetBand = "" | "under100" | "100to200" | "above200";
@@ -130,10 +132,11 @@ function getProjectReason(project: Project, mode: SearchMode) {
   return "Good all-round fit for the filters you have applied.";
 }
 
-export default function ProjectChatBot() {
+export default function ProjectChatBot({ defaultOpen = false }: { defaultOpen?: boolean }) {
   const navigate = useNavigate();
+  const { contact } = useSiteSettings();
 
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [projectList, setProjectList] = useState<Project[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [area, setArea] = useState("");
@@ -701,7 +704,7 @@ export default function ProjectChatBot() {
                               <Building2 size={13} /> {project.area || "Bengaluru"} - {project.type || "Property"} - {project.status || "Available"}
                             </div>
                           </div>
-                          <div style={resultPrice}>{project.priceRange || "Price on request"}</div>
+                          <div style={resultPrice}>{project.sizes || project.type || "View details"}</div>
                         </div>
                         <div style={resultReason}>{getProjectReason(project, mode)}</div>
                         <div style={resultAction}>Open project details <ArrowRight size={14} /></div>
@@ -741,7 +744,10 @@ export default function ProjectChatBot() {
       <WhatsAppLeadGate
         isOpen={showWhatsAppGate}
         onClose={() => setShowWhatsAppGate(false)}
-        whatsappUrl="https://wa.me/918951615151?text=Hi%20I%20am%20looking%20for%20a%20property%20in%20Bangalore"
+        whatsappUrl={getWhatsAppHref(
+          contact.whatsapp,
+          "Hi I am looking for a property in Bangalore",
+        )}
         projectInterested="WhyPropz Chatbot WhatsApp"
         location={typeof window !== "undefined" ? window.location.pathname : "WhyPropz"}
       />
@@ -757,7 +763,7 @@ const launcherButton: CSSProperties = {
   height: "62px",
   borderRadius: "999px",
   border: "none",
-  background: "linear-gradient(135deg, #6E0901 0%, #C2541A 100%)",
+  background: "#6E0901",
   color: "#fff",
   boxShadow: "0 18px 35px rgba(110, 9, 1, 0.28)",
   display: "flex",
@@ -784,7 +790,7 @@ const launcherHintEyebrow: CSSProperties = {
   fontSize: "11px",
   letterSpacing: "0.08em",
   textTransform: "uppercase",
-  color: "#A54B1A",
+  color: "#6E0901",
   marginBottom: "4px",
   fontWeight: 700,
 };
@@ -816,7 +822,7 @@ const panelHeader: CSSProperties = {
   justifyContent: "space-between",
   gap: "12px",
   padding: "18px 18px 16px",
-  background: "radial-gradient(circle at top left, rgba(255, 212, 190, 0.45), transparent 45%), linear-gradient(135deg, #6E0901 0%, #A54214 100%)",
+  background: "radial-gradient(circle at top left, rgba(110, 9, 1, 0.2), transparent 45%), #6E0901",
   color: "#fff",
 };
 
@@ -900,7 +906,7 @@ const heroStatLabel: CSSProperties = {
   fontSize: "11px",
   textTransform: "uppercase",
   letterSpacing: "0.06em",
-  color: "#8b5d49",
+  color: "rgba(110, 9, 1, 0.72)",
   fontWeight: 700,
 };
 
@@ -956,7 +962,7 @@ const goalCard: CSSProperties = {
 
 const activeGoalCard: CSSProperties = {
   ...goalCard,
-  background: "linear-gradient(180deg, #6E0901 0%, #A54214 100%)",
+  background: "#6E0901",
   color: "#fff",
   boxShadow: "0 16px 24px rgba(110, 9, 1, 0.18)",
 };
@@ -1007,7 +1013,7 @@ const inputLabel: CSSProperties = {
   marginBottom: "6px",
   fontSize: "12px",
   fontWeight: 700,
-  color: "#553934",
+  color: "rgba(110, 9, 1, 0.85)",
 };
 
 const searchInputWrap: CSSProperties = {
@@ -1066,7 +1072,7 @@ const filterChip: CSSProperties = {
   borderRadius: "999px",
   border: "1px solid rgba(110, 9, 1, 0.12)",
   background: "rgba(255,255,255,0.88)",
-  color: "#452d29",
+  color: "rgba(110, 9, 1, 0.85)",
   padding: "8px 12px",
   fontSize: "12px",
   cursor: "pointer",
@@ -1195,7 +1201,7 @@ const resultReason: CSSProperties = {
   marginTop: "10px",
   fontSize: "12px",
   lineHeight: 1.5,
-  color: "#452d29",
+  color: "rgba(110, 9, 1, 0.85)",
 };
 
 const resultAction: CSSProperties = {
@@ -1244,7 +1250,7 @@ const secondaryActionButton: CSSProperties = {
 const errorText: CSSProperties = {
   marginTop: "10px",
   fontSize: "12px",
-  color: "#8C2B11",
+  color: "#6E0901",
   fontWeight: 700,
 };
 
@@ -1259,7 +1265,7 @@ const primaryActionButton: CSSProperties = {
   border: "none",
   borderRadius: "16px",
   padding: "13px 14px",
-  background: "linear-gradient(135deg, #6E0901 0%, #C2541A 100%)",
+  background: "#6E0901",
   color: "#fff",
   fontSize: "14px",
   fontWeight: 800,

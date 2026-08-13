@@ -36,6 +36,12 @@ const callTrackSchema = new mongoose.Schema(
       default: '',
       maxlength: 20,
     },
+    ipAddress: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: 64,
+    },
   },
   { timestamps: true }
 );

@@ -4,7 +4,14 @@
   "description": "",
   "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node scripts/task3aSecurityCheck.js && node scripts/task3bSecurityCheck.js && node scripts/task4SecurityCheck.js && node scripts/task6ErrorLeakageCheck.js && node scripts/task7UploadSecurityCheck.js && node scripts/task8RateLimitCheck.js && node scripts/metaCapiRouteCheck.js",
+    "test:task3a": "node scripts/task3aSecurityCheck.js",
+    "test:task3b": "node scripts/task3bSecurityCheck.js",
+    "test:task4": "node scripts/task4SecurityCheck.js",
+    "test:task6": "node scripts/task6ErrorLeakageCheck.js",
+    "test:task7": "node scripts/task7UploadSecurityCheck.js",
+    "test:task8": "node scripts/task8RateLimitCheck.js",
+    "test:meta-capi-route": "node scripts/metaCapiRouteCheck.js",
     "start": "node server.js",
     "dev": "PORT=5002 NODE_ENV=development node server.js",
     "smoke": "node scripts/smokeApi.js",
@@ -48,6 +55,12 @@
   "overrides": {
     "protobufjs": "7.6.5",
     "websocket-driver": "0.7.5",
-    "form-data": "2.5.6"
+    "form-data": "2.5.6",
+    "path-to-regexp": "8.4.2",
+    "qs": "6.15.3",
+    "@grpc/grpc-js": "1.14.4",
+    "fast-xml-parser": "5.7.0",
+    "fast-xml-builder": "1.1.7",
+    "@aws-sdk/xml-builder": "3.972.19"
   }
 }

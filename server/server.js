@@ -23,14 +23,22 @@ const publicLeadRoutes = require('./routes/publicLeadRoutes');
 const otpRoutes = require('./routes/otpRoutes');
 const siteVisitRoutes = require('./routes/siteVisitRoutes');
 const trackCallRoutes = require('./routes/trackCallRoutes');
+const visitorTrackRoutes = require('./routes/visitorTrackRoutes');
 const ogRoutes = require('./routes/ogRoutes');
 const sitemapRoutes = require('./routes/sitemapRoutes');
 const developerRoutes = require('./routes/developerRoutes');
 const extractRoutes = require('./routes/extractRoutes');
 const advisorRoutes = require('./routes/advisorRoutes');
 const expertMeetingRoutes = require('./routes/expertMeetingRoutes');
+const metaEventsRoutes = require('./routes/metaEventsRoutes');
+const seoListingRoutes = require('./routes/seoListingRoutes');
+const blogRoutes = require('./routes/blogRoutes');
+const heroSlideRoutes = require('./routes/heroSlideRoutes');
 const { getSettings } = require('./controllers/settingsController');
+const { getPublicPage } = require('./controllers/staticPageController');
+const { getPublicCmsPage } = require('./controllers/cmsPageController');
 const { notFound, errorHandler } = require('./middleware/errorMiddleware');
+const { blockDetailedHealthInProduction } = require('./middleware/healthGuard');
 const { serveUploadObject } = require('./controllers/uploadsStreamController');
 
 const app = express();
@@ -69,16 +77,16 @@ const isAllowedOrigin = (originValue) => {
   // Safety fallback for same apex domain variants (http/https, www/non-www, subdomain mixups).
   const host = extractHostname(origin);
   if (!host) return false;
+  // Local Vite / preview while API runs with NODE_ENV=production from .env
   if (
+    host === '127.0.0.1' ||
+    host === 'localhost' ||
     host === 'blrprop.in' ||
     host === 'www.blrprop.in' ||
     host === 'api.blrprop.in' ||
     host === 'propzrealty.in' ||
     host === 'www.propzrealty.in' ||
-    host === 'api.propzrealty.in' ||
-    host === 'propzrealty.com' ||
-    host === 'www.propzrealty.com' ||
-    host === 'api.propzrealty.com'
+    host === 'api.propzrealty.in'
   ) {
     return true;
   }
@@ -104,9 +112,15 @@ const corsOptions = {
       return;
     }
 
-    // Log the blocked origin to help diagnose mismatches.
+    // Cursor / VS Code Simple Browser — deny quietly (not a real client).
+    if (/^vscode-file:|^vscode-webview:/i.test(origin)) {
+      callback(null, false);
+      return;
+    }
+
+    // Deny without throwing — cors Error becomes an unhandled server error.
     console.warn(`[CORS] Blocked origin: ${origin}. Allowed: ${effectiveOrigins.join(', ')}`);
-    callback(new Error(`Origin not allowed: ${origin}`));
+    callback(null, false);
   },
   credentials: true,
 };
@@ -142,9 +156,8 @@ app.get('/api/health', (_req, res) => {
   res.status(200).json({ message: 'Server is running' });
 });
 
-// Firebase Admin diagnostic — hit this on the live server to see if credentials are loaded correctly.
-// Returns no secrets, only status messages.
-app.get('/api/health/firebase', (_req, res) => {
+// Firebase Admin diagnostic — dev/staging only (blocked in production).
+app.get('/api/health/firebase', blockDetailedHealthInProduction, (_req, res) => {
   const { getFirebaseAdmin } = require('./config/firebaseAdmin');
   const rawKey = (process.env.FIREBASE_PRIVATE_KEY || '').replace(/^["']|["']$/g, '').replace(/\\n/g, '\n');
   const checks = {
@@ -161,12 +174,13 @@ app.get('/api/health/firebase', (_req, res) => {
     getFirebaseAdmin();
     return res.status(200).json({ status: 'ok', checks });
   } catch (err) {
-    return res.status(500).json({ status: 'error', error: err.message, checks });
+    console.error('[health/firebase]', err && err.message ? err.message : err);
+    return res.status(500).json({ status: 'error', error: 'Firebase diagnostic check failed', checks });
   }
 });
 
-// Google Sheets diagnostic — checks credentials and tries a test auth token fetch.
-app.get('/api/health/sheets', async (_req, res) => {
+// Google Sheets diagnostic — dev/staging only (blocked in production).
+app.get('/api/health/sheets', blockDetailedHealthInProduction, async (_req, res) => {
   const sheetsEmail = process.env.GOOGLE_SHEETS_CLIENT_EMAIL || process.env.FIREBASE_CLIENT_EMAIL || '';
   const siteVisitsId = process.env.GOOGLE_SHEETS_SITE_VISITS_SPREADSHEET_ID || '';
   const whypropzId = process.env.GOOGLE_SHEETS_WHYPROPZ_SPREADSHEET_ID || '';
@@ -188,7 +202,8 @@ app.get('/api/health/sheets', async (_req, res) => {
     await auth.authorize();
     return res.status(200).json({ status: 'ok', checks });
   } catch (err) {
-    return res.status(500).json({ status: 'error', error: err.message, checks });
+    console.error('[health/sheets]', err && err.message ? err.message : err);
+    return res.status(500).json({ status: 'error', error: 'Sheets diagnostic check failed', checks });
   }
 });
 
@@ -219,15 +234,22 @@ app.use('/api/auth', authRoutes);
 app.use('/api/otp', otpRoutes);
 app.use('/api/leads', leadRoutes);
 app.use('/api/public/leads', publicLeadRoutes);
+app.use('/api/meta', metaEventsRoutes);
 app.use('/api', projectRoutes);
+app.use('/api', seoListingRoutes);
+app.use('/api', blogRoutes);
+app.use('/api', heroSlideRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/site-visits', siteVisitRoutes);
 app.use('/api', trackCallRoutes);
+app.use('/api', visitorTrackRoutes);
 app.use('/api', extractRoutes);
 app.use('/api/advisor', advisorRoutes);
 app.use('/api/developer', developerRoutes);
 app.use('/api/expert-meetings', expertMeetingRoutes);
 app.get('/api/settings', getSettings);
+app.get('/api/pages/:key', getPublicPage);
+app.get('/api/cms-pages/:slug', getPublicCmsPage);
 app.use('/', sitemapRoutes);
 
 // OG meta-tag endpoint — serves project Open Graph HTML to social media crawlers.

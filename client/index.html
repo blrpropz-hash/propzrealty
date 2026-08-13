@@ -2,72 +2,137 @@
 <html lang="en">
 
 <head>
-
-<!-- Google Tag Manager -->
-<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
-new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
-j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
-'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
-})(window,document,'script','dataLayer','GTM-PDVHFGDF');</script>
-<!-- End Google Tag Manager -->
-
 <meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-
-<title>Propz Realty – Premium Real Estate in Bengaluru</title>
-
+<title>Propz Realty | Buy Direct from Developers in Bengaluru | Propz Realty</title>
 <meta name="description" content="Discover premium apartments, villas, and plots from top developers across Bengaluru. Browse projects, request brochures, and book site visits.">
-
 <meta name="author" content="Propz Realty" />
+<meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1" />
+<meta name="googlebot" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1" />
 <meta name="facebook-domain-verification" content="8duyf3j3ue76zbaz4su9obmz8l9bv0" />
+
+<link rel="canonical" href="https://propzrealty.in/" />
 
 <!-- Favicon -->
 <link rel="icon" type="image/png" href="/favicon.png" />
 <link rel="shortcut icon" type="image/png" href="/favicon.png" />
 
-<!-- Fonts -->
+<link rel="preconnect" href="https://api.propzrealty.in" crossorigin />
+<link rel="dns-prefetch" href="https://api.propzrealty.in" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link
+  rel="preload"
+  as="image"
+  href="/hero/hero-bg-960.webp"
+  type="image/webp"
+  fetchpriority="high"
+  media="(max-width: 767px)"
+/>
+<link
+  rel="preload"
+  as="image"
+  href="/hero/hero-bg-1280.webp"
+  type="image/webp"
+  fetchpriority="high"
+  media="(min-width: 768px)"
+/>
+<!-- Brand fonts: display=block avoids large fallback → small Playfair swap on hero. -->
+<link
+  rel="stylesheet"
+  href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=block"
+/>
+
+<style>
+  html, body { margin: 0; background-color: #F5ECDD; color: #2B211D; }
+</style>
 
 <!-- Open Graph -->
 <meta property="og:type" content="website" />
-<meta property="og:title" content="Propz Realty – Premium Real Estate in Bengaluru">
+<meta property="og:title" content="Propz Realty | Buy Direct from Developers in Bengaluru | Propz Realty">
 <meta property="og:description" content="Discover premium apartments, villas, and plots from top developers across Bengaluru. Browse projects, request brochures, and book site visits.">
 <meta property="og:image" content="https://propzrealty.in/propz-preview.jpg">
-<meta property="og:url" content="https://propzrealty.in">
+<meta property="og:url" content="https://propzrealty.in/">
 
 <!-- Twitter -->
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Propz Realty – Premium Real Estate in Bengaluru">
+<meta name="twitter:title" content="Propz Realty | Buy Direct from Developers in Bengaluru | Propz Realty">
 <meta name="twitter:description" content="Discover premium apartments, villas, and plots from top developers across Bengaluru.">
 <meta name="twitter:image" content="https://propzrealty.in/propz-preview.jpg">
 
-<!-- Meta Pixel Code -->
-<script>
-!function(f,b,e,v,n,t,s)
-{if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-n.callMethod.apply(n,arguments):n.queue.push(arguments)};
-if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
-n.queue=[];t=b.createElement(e);t.async=!0;
-t.src=v;s=b.getElementsByTagName(e)[0];
-s.parentNode.insertBefore(t,s)}(window, document,'script',
-'https://connect.facebook.net/en_US/fbevents.js');
-fbq('init', '1146577937590281');
-fbq('track', 'PageView');
-</script>
-<!-- End Meta Pixel Code -->
-
+<!-- GTM + GA4 + Meta Pixel load after Accept analytics via src/main.tsx (loadDeferredAnalytics) -->
 </head>
 
 <body>
 <!-- Google Tag Manager (noscript) -->
 <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-PDVHFGDF"
 height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
-<!-- End Google Tag Manager (noscript) -->
 <noscript><img height="1" width="1" style="display:none"
 src="https://www.facebook.com/tr?id=1146577937590281&ev=PageView&noscript=1"
-/></noscript>
-<div id="root"></div>
+alt="" /></noscript>
+<div id="root">
+  <div id="propz-boot" style="max-width:32rem;margin:4rem auto;padding:1.5rem;font-family:system-ui,sans-serif;text-align:center;color:#6E0901">
+    <p style="font-weight:600">Loading Propz Realty…</p>
+    <p style="margin-top:0.5rem;font-size:0.875rem;opacity:0.85">If this stays blank, the <code>assets</code> folder was not uploaded.</p>
+  </div>
+</div>
+<script>
+function propzBootError(msg) {
+  var el = document.getElementById("propz-boot");
+  if (!el) return;
+  el.innerHTML = msg;
+}
+window.addEventListener("error", function (e) {
+  var t = e.target;
+  if (!t || t.tagName !== "SCRIPT" && t.tagName !== "LINK") return;
+  propzBootError(
+    "<p style=\"font-weight:700\">Upload incomplete</p>" +
+    "<p style=\"margin-top:0.75rem;font-size:0.9rem;line-height:1.5\">" +
+    "Upload the <b>whole</b> <code>assets</code> folder from <code>propz-full-deploy.zip</code> " +
+    "(all ~80+ files). Missing: <code>" + (t.src || t.href || "").split("/").pop() + "</code></p>"
+  );
+}, true);
+window.addEventListener("unhandledrejection", function () {
+  propzBootError(
+    "<p style=\"font-weight:700\">App files missing</p>" +
+    "<p style=\"margin-top:0.75rem;font-size:0.9rem;line-height:1.5\">" +
+    "Re-upload <code>propz-full-deploy.zip</code> → Extract in <code>public_html</code>. " +
+    "Do not upload files one-by-one.</p>"
+  );
+});
+setTimeout(function () {
+  if (!document.getElementById("propz-boot")) return;
+  propzBootError(
+    "<p style=\"font-weight:700\">Still loading</p>" +
+    "<p style=\"margin-top:0.75rem;font-size:0.9rem;line-height:1.5\">" +
+    "Slow connection or incomplete upload. Re-extract <code>propz-full-deploy.zip</code> " +
+    "so <code>public_html/assets/</code> has 80+ files, then hard-refresh.</p>"
+  );
+}, 25000);
+</script>
+
+<!-- Purge stale PWA caches after deploy (fixes blank white screen) -->
+<script>
+(function () {
+  if (!("serviceWorker" in navigator)) return;
+  var build = "20260604b";
+  if (sessionStorage.getItem("propz_sw_purge") === build) return;
+  navigator.serviceWorker.getRegistrations().then(function (regs) {
+    var work = regs.map(function (r) { return r.unregister(); });
+    if ("caches" in window) {
+      work.push(
+        caches.keys().then(function (keys) {
+          return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+        })
+      );
+    }
+    return Promise.all(work);
+  }).then(function () {
+    sessionStorage.setItem("propz_sw_purge", build);
+  });
+})();
+</script>
 
 <script type="module" src="/src/main.tsx"></script>
 

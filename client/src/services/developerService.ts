@@ -1,6 +1,7 @@
 import axios from "axios";
 import { apiClient } from "@/lib/apiClient";
 import type { Project } from "@/services/projectService";
+import { prepareProjectForApi } from "@/services/projectService";
 
 export interface DeveloperUser {
   _id: string;
@@ -69,7 +70,7 @@ export const createDeveloperProject = async (payload: Partial<Project>) => {
 };
 
 export const updateDeveloperProject = async (id: string, payload: Partial<Project>) => {
-  const res = await apiClient.put(`/developer/projects/${id}`, payload);
+  const res = await apiClient.put(`/developer/projects/${id}`, prepareProjectForApi(payload));
   return res.data?.data as Project;
 };
 

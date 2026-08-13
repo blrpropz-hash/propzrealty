@@ -1,10 +1,12 @@
+import { DEFAULT_ROBOTS, normalizeCanonicalUrl } from "@/lib/siteUrl";
+
 export type SeoInput = {
   title?: string;
   description?: string;
   keywords?: string[];
   /** Absolute URL of the image shown in link previews (og:image / twitter:image). */
   ogImage?: string;
-  /** Canonical URL for this page (og:url + <link rel="canonical">). */
+  /** Absolute URL for this page (og:url + <link rel="canonical">). Normalized to propzrealty.in. */
   canonicalUrl?: string;
   /**
    * Path or URL of the favicon to show in the browser tab.
@@ -12,9 +14,23 @@ export type SeoInput = {
    * Examples: "/favicon-admin.svg", "/favicon-project.png"
    */
   favicon?: string;
+  /** Defaults to indexable robots with full snippet/image preview. Use `noindex, nofollow` for login / thank-you / compare. */
+  robots?: string;
 };
 
 type JsonLdObject = Record<string, unknown>;
+
+export const META_TITLE_SUFFIX = "| Propz Realty";
+
+const META_TITLE_SUFFIX_RE = /\|\s*Propz\s+Realty\s*$/i;
+
+/** Ensure every public page title ends with `| Propz Realty` (idempotent). */
+export const formatMetaTitle = (title: string): string => {
+  const trimmed = String(title || "").trim();
+  if (!trimmed) return META_TITLE_SUFFIX.replace(/^\|\s*/, "").trim();
+  if (META_TITLE_SUFFIX_RE.test(trimmed)) return trimmed;
+  return `${trimmed} ${META_TITLE_SUFFIX}`;
+};
 
 const upsertMeta = (name: string, content: string) => {
   let tag = document.head.querySelector(`meta[name="${name}"]`) as HTMLMetaElement | null;
@@ -82,11 +98,20 @@ const removeJsonLdScript = (id: string) => {
   }
 };
 
-export const applySeo = ({ title, description, keywords, ogImage, canonicalUrl, favicon }: SeoInput) => {
+export const applySeo = ({
+  title,
+  description,
+  keywords,
+  ogImage,
+  canonicalUrl,
+  favicon,
+  robots = DEFAULT_ROBOTS,
+}: SeoInput) => {
   if (title) {
-    document.title = title;
-    upsertPropertyMeta("og:title", title);
-    upsertMeta("twitter:title", title);
+    const formattedTitle = formatMetaTitle(title);
+    document.title = formattedTitle;
+    upsertPropertyMeta("og:title", formattedTitle);
+    upsertMeta("twitter:title", formattedTitle);
   }
 
   if (description) {
@@ -106,10 +131,14 @@ export const applySeo = ({ title, description, keywords, ogImage, canonicalUrl, 
   }
 
   if (canonicalUrl) {
-    upsertPropertyMeta("og:url", canonicalUrl);
-    upsertMeta("twitter:url", canonicalUrl);
-    upsertLink("canonical", canonicalUrl);
+    const normalized = normalizeCanonicalUrl(canonicalUrl);
+    upsertPropertyMeta("og:url", normalized);
+    upsertMeta("twitter:url", normalized);
+    upsertLink("canonical", normalized);
   }
+
+  upsertMeta("robots", robots);
+  upsertMeta("googlebot", robots);
 
   if (favicon) {
     const abs = resolveFaviconUrl(favicon);

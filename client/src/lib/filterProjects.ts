@@ -1,7 +1,7 @@
 import { projects } from "@/data/projects";
 import { getProjects } from "@/services/projectService";
 import type { Project } from "@/services/projectService";
-import { getProjectEffectiveArea } from "@/lib/mapLocation";
+import { areaKeysEquivalent, getProjectEffectiveArea } from "@/lib/mapLocation";
 
 export interface ProjectFilters {
   searchQuery?: string;
@@ -83,6 +83,13 @@ function normalizeValue(value?: string | null) {
   return (value ?? "").trim().toLowerCase();
 }
 
+const slugifyArea = (value?: string | null) =>
+  normalizeValue(value)
+    .replace(/[^a-z0-9\s-]/g, "")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
 function isActiveFilter(value?: string | null) {
   const normalized = normalizeValue(value);
   return normalized.length > 0 && normalized !== "all";
@@ -110,7 +117,6 @@ export function getProjectBhkOptions(project: Project) {
 
   for (const unit of project.unitConfigs || []) {
     addFromText(unit.type);
-    addFromText(unit.size);
   }
 
   // Fallback for listings where unitConfigs are sparse but BHK appears in rich text fields.
@@ -141,7 +147,13 @@ function matchesSearch(project: Project, searchQuery?: string) {
     project.units || "",
     project.description || "",
     ...(project.amenities || []),
-    ...(project.unitConfigs || []).flatMap((unit) => [unit.type, unit.size, unit.price]),
+    ...(project.unitConfigs || []).flatMap((unit) => [
+      unit.type,
+      unit.size,
+      unit.superBuiltUp,
+      unit.carpetArea,
+      unit.price,
+    ]),
   ]
     .join(" ")
     .toLowerCase();
@@ -157,8 +169,19 @@ export function matchesProjectFilters(project: Project, filters: ProjectFilters)
     return false;
   }
 
-  if (isActiveFilter(filters.area) && normalizeValue(getProjectEffectiveArea(project)) !== normalizeValue(filters.area)) {
-    return false;
+  if (isActiveFilter(filters.area)) {
+    const filterArea = normalizeValue(filters.area);
+    const filterSlug = slugifyArea(filters.area);
+    const projectAreaRaw = getProjectEffectiveArea(project);
+    const projectArea = normalizeValue(projectAreaRaw);
+    const projectSlug = slugifyArea(projectAreaRaw);
+    const matches =
+      projectArea === filterArea ||
+      projectSlug === filterSlug ||
+      areaKeysEquivalent(projectAreaRaw, filters.area);
+    if (!matches) {
+      return false;
+    }
   }
 
   if (isActiveFilter(filters.type) && normalizeValue(project.type) !== normalizeValue(filters.type)) {

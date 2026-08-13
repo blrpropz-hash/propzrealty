@@ -16,8 +16,8 @@ export function AppPageShell({ children, className, variant = "mesh" }: AppPageS
   return (
     <div
       className={cn(
-        "min-h-screen font-body antialiased scene-3d",
-        variant === "mesh" ? "bg-mesh" : "bg-background",
+        "min-h-screen font-body antialiased",
+        variant === "mesh" ? "bg-mesh scene-3d" : "bg-background",
         className,
       )}
     >

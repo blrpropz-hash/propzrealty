@@ -1,7 +1,11 @@
 import { Search, Shield, ArrowRight, CircleCheck, Sparkles, Clock3, Building2, BadgeCheck, MapPinned } from "lucide-react";
 import { useState } from "react";
-import heroBg from "@/assets/hero-bg.jpg";
 import { Link } from "react-router-dom";
+
+const HERO_MOBILE = "/hero/hero-bg-960.jpg";
+const HERO_DESKTOP = "/hero/hero-bg-1280.jpg";
+const HERO_MOBILE_WEBP = "/hero/hero-bg-960.webp";
+const HERO_DESKTOP_WEBP = "/hero/hero-bg-1280.webp";
 
 interface HeroSectionProps {
   onSearch: (query: string) => void;
@@ -21,7 +25,20 @@ export default function HeroSection({ onSearch }: HeroSectionProps) {
     <section className="relative overflow-hidden">
       {/* Background */}
       <div className="absolute inset-0">
-        <img src={heroBg} alt="Bengaluru skyline" className="h-full w-full object-cover object-center" />
+        <picture>
+          <source media="(min-width: 768px)" srcSet={HERO_DESKTOP_WEBP} type="image/webp" />
+          <source media="(min-width: 768px)" srcSet={HERO_DESKTOP} />
+          <source srcSet={HERO_MOBILE_WEBP} type="image/webp" />
+          <img
+            src={HERO_MOBILE}
+            alt="Bengaluru skyline"
+            className="h-full w-full object-cover object-center"
+            fetchPriority="high"
+            decoding="async"
+            width={1280}
+            height={720}
+          />
+        </picture>
         <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-950/70 to-slate-900/75" />
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_70%_65%_at_16%_28%,hsl(var(--primary)/0.28),transparent_70%)]" />
       </div>
@@ -31,7 +48,7 @@ export default function HeroSection({ onSearch }: HeroSectionProps) {
         <div className="container">
           <div className="grid items-center gap-10 lg:grid-cols-[1.15fr_0.85fr]">
             {/* Left content */}
-            <div className="animate-fade-in text-left">
+            <div className="text-left">
               <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/[0.08] px-4 py-2 text-[11px] font-bold uppercase tracking-[0.18em] text-white/80 backdrop-blur-md">
                 <Shield className="h-3.5 w-3.5 text-emerald-400" strokeWidth={2.5} />
                 Bengaluru · Verified Listings
@@ -39,7 +56,7 @@ export default function HeroSection({ onSearch }: HeroSectionProps) {
 
               <h1 className="mt-5 max-w-2xl text-balance text-4xl font-bold leading-[1.06] tracking-tight text-white md:text-6xl">
                 Find the Right
-                <span className="bg-gradient-to-r from-rose-300 to-red-400 bg-clip-text text-transparent"> Home </span>
+                <span className="text-rose-300"> Home </span>
                 in Bengaluru
               </h1>
 
@@ -100,7 +117,7 @@ export default function HeroSection({ onSearch }: HeroSectionProps) {
             </div>
 
             {/* Right trust panel */}
-            <div className="animate-fade-in [animation-delay:120ms]">
+            <div>
               <div className="rounded-3xl border border-white/20 bg-white/[0.08] p-6 backdrop-blur-lg shadow-[0_20px_65px_-25px_rgba(0,0,0,0.65)]">
                 <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/[0.1] px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.15em] text-white/80">
                   <Sparkles className="h-3.5 w-3.5 text-amber-300" />

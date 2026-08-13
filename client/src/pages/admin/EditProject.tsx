@@ -35,15 +35,12 @@ const EditProject: React.FC = () => {
     try {
       if (!id) throw new Error("Project ID not found");
       setIsLoading(true);
-      await updateProject(id, data);
+      const saved = await updateProject(id, data);
+      setProject(saved);
       toast({
         title: "Success",
-        description: "Project updated successfully!",
+        description: "Project saved. Public site updates after visitors refresh the project page.",
       });
-      // Redirect after a brief delay to show the toast
-      setTimeout(() => {
-        navigate("/admin/projects");
-      }, 1000);
     } catch (err) {
       console.error("Error updating project:", err);
       toast({
@@ -61,7 +58,27 @@ const EditProject: React.FC = () => {
       <div className="space-y-6">
         <div>
           <h1 className="text-3xl font-bold">Edit Project</h1>
-          <p className="text-gray-600 mt-1">Update property details</p>
+          <p className="text-gray-600 mt-1">
+            Update property details — scroll to the highlighted{" "}
+            <a href="#admin-project-details" className="text-primary font-medium underline">
+              About
+            </a>{" "}
+            ,{" "}
+            <a href="#admin-floor-plans-section" className="text-primary font-medium underline">
+              Floor plans
+            </a>
+            , and{" "}
+            <a href="#admin-project-extras" className="text-primary font-medium underline">
+              Developer &amp; FAQs
+            </a>{" "}
+            for headings, highlights, and FAQ Q&amp;A. After saving, hard-refresh the public project page.
+            The listing must be <strong>published</strong> to appear on the site.
+          </p>
+          {project?.isPublished === false ? (
+            <p className="mt-2 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              This project is not published — visitors will not see your edits until you publish it.
+            </p>
+          ) : null}
         </div>
 
         {error && (

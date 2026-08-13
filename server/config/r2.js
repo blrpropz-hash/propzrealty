@@ -4,6 +4,8 @@ const {
   GetObjectCommand,
   DeleteObjectCommand,
 } = require('@aws-sdk/client-s3');
+const { isValidUploadObjectKey } = require('./uploadMime');
+const { validateUploadContent, MEDIA_KINDS } = require('../utils/fileContentValidation');
 
 let client;
 
@@ -50,7 +52,33 @@ function getS3Client() {
   return client;
 }
 
-async function putObjectBuffer(key, body, contentType) {
+/**
+ * Upload bytes to R2 only after object-key + content checks.
+ * HTTP callers should still validate earlier; this is the last gate.
+ * @param {object} [options]
+ * @param {boolean} [options.skipContentValidation] — only for trusted internal tooling
+ * @param {string} [options.originalname]
+ * @param {Set|string[]} [options.allowedKinds]
+ */
+async function putObjectBuffer(key, body, contentType, options = {}) {
+  if (!isValidUploadObjectKey(key)) {
+    const err = new Error('Invalid upload object key');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  if (!options.skipContentValidation) {
+    const buffer = Buffer.isBuffer(body) ? body : Buffer.from(body);
+    validateUploadContent({
+      buffer,
+      mimetype: contentType,
+      originalname: options.originalname || key,
+      allowedKinds: options.allowedKinds || MEDIA_KINDS,
+      // Object keys use server-generated extensions; don't require original client name.
+      requireExtensionMatch: Boolean(options.originalname),
+    });
+  }
+
   const c = getS3Client();
   await c.send(
     new PutObjectCommand({

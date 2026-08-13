@@ -1,19 +1,37 @@
-import { useState, useEffect, useRef } from "react";
-import { Calendar, MapPin, ExternalLink, Route, Navigation2, Clock, AlertCircle } from "lucide-react";
-import { getUserSiteVisitsByDate, SiteVisit } from "@/services/siteVisitService";
+import { useState, useEffect, useRef, useMemo } from "react";
+import { Calendar as CalendarIcon, MapPin, ExternalLink, Route, Navigation2, Clock, AlertCircle, ChevronDown } from "lucide-react";
+import { filterVisitsByDate, getUserSiteVisitsByDate, SiteVisit } from "@/services/siteVisitService";
 import { formatVisitTimeDisplay } from "@/lib/visitTime";
-import { format } from "date-fns";
+import { visitDateKey, visitRowKey } from "@/lib/visitDate";
+import { format, parseISO } from "date-fns";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Calendar } from "@/components/ui/calendar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { BRAND_MAROON } from "@/lib/brandColors";
+import { cn } from "@/lib/utils";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Link } from "react-router-dom";
+import { loadGoogleMapsApi } from "@/lib/googleMapsLoader";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 declare const google: any;
 
 const MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || "";
 const ALL_VISITS_KEY = "__all__";
+
+function mergeVisits(existing: SiteVisit[], incoming: SiteVisit[]): SiteVisit[] {
+  const byId = new Map<string, SiteVisit>();
+  [...existing, ...incoming].forEach((v) => {
+    const id = String(v.id || v._id || `${v.projectName}-${v.date}-${v.time}`);
+    byId.set(id, v);
+  });
+  return Array.from(byId.values()).sort((a, b) => {
+    const d = visitDateKey(a.date).localeCompare(visitDateKey(b.date));
+    if (d !== 0) return d;
+    return (a.time || "").localeCompare(b.time || "");
+  });
+}
 
 interface SiteVisitsByDate {
   [date: string]: SiteVisit[];
@@ -26,41 +44,8 @@ interface RouteLeg {
   duration: string;
 }
 
-let mapsApiPromise: Promise<void> | null = null;
-
-function loadMapsApi(apiKey: string): Promise<void> {
-  if (mapsApiPromise) return mapsApiPromise;
-  mapsApiPromise = new Promise((resolve, reject) => {
-    if ((window as any).google?.maps) {
-      resolve();
-      return;
-    }
-    const script = document.createElement("script");
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=geometry`;
-    script.async = true;
-    script.defer = true;
-    script.onload = () => {
-      const ready = () => {
-        if ((window as any).google?.maps) {
-          resolve();
-          return;
-        }
-        mapsApiPromise = null;
-        reject(new Error("Google Maps script loaded but maps object is unavailable"));
-      };
-      setTimeout(ready, 0);
-    };
-    script.onerror = () => {
-      mapsApiPromise = null;
-      reject(new Error("Google Maps failed to load"));
-    };
-    document.head.appendChild(script);
-  });
-  return mapsApiPromise;
-}
-
 function markerIcon(number: number, isActive: boolean) {
-  const color = isActive ? "#8B1A1A" : "#6b7280";
+  const color = isActive ? BRAND_MAROON : "#6b7280";
   const size = isActive ? 36 : 30;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${size / 2 - 2}" fill="${color}" stroke="white" stroke-width="2.5"/><text x="50%" y="50%" dominant-baseline="central" text-anchor="middle" fill="white" font-size="${size * 0.42}" font-weight="bold" font-family="sans-serif">${number}</text></svg>`;
   return {
@@ -73,8 +58,10 @@ function markerIcon(number: number, isActive: boolean) {
 const SiteVisitsMap = () => {
   const [visitsByDate, setVisitsByDate] = useState<SiteVisitsByDate>({});
   const [selectedDate, setSelectedDate] = useState("");
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const [selectedVisitIndex, setSelectedVisitIndex] = useState(0);
   const [loading, setLoading] = useState(false);
+  const hiddenDateInputRef = useRef<HTMLInputElement>(null);
   const [mapsReady, setMapsReady] = useState(false);
   const [mapsLoading, setMapsLoading] = useState(false);
   const [mapsLoadError, setMapsLoadError] = useState<string | null>(null);
@@ -92,12 +79,15 @@ const SiteVisitsMap = () => {
   const geocodeCacheRef = useRef<Map<string, any>>(new Map());
   const mapIdleSeenRef = useRef(false);
 
-  const fetchVisitsForDate = async (date?: string) => {
-    const key = date && date.trim() ? date : ALL_VISITS_KEY;
+  const fetchAllVisits = async () => {
     setLoading(true);
     try {
-      const visits = await getUserSiteVisitsByDate(date || "");
-      setVisitsByDate((prev) => ({ ...prev, [key]: visits }));
+      const visits = await getUserSiteVisitsByDate("");
+      setVisitsByDate((prev) => ({ ...prev, [ALL_VISITS_KEY]: visits }));
+      if (selectedDate.trim()) {
+        const key = visitDateKey(selectedDate);
+        setVisitsByDate((prev) => ({ ...prev, [key]: filterVisitsByDate(visits, selectedDate) }));
+      }
     } catch {
       // silent fail
     } finally {
@@ -106,10 +96,52 @@ const SiteVisitsMap = () => {
   };
 
   useEffect(() => {
-    void fetchVisitsForDate(selectedDate);
-  }, [selectedDate]);
+    void fetchAllVisits();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  const visits = selectedDate ? visitsByDate[selectedDate] || [] : visitsByDate[ALL_VISITS_KEY] || [];
+  const allVisits = visitsByDate[ALL_VISITS_KEY] || [];
+
+  const scheduledDateKeys = useMemo(() => {
+    const keys = new Set<string>();
+    allVisits.forEach((v) => {
+      const key = visitDateKey(v.date);
+      if (key) keys.add(key);
+    });
+    return Array.from(keys).sort();
+  }, [allVisits]);
+
+  const visits = useMemo(() => {
+    if (!selectedDate.trim()) return allVisits;
+    const key = visitDateKey(selectedDate);
+    const cached = visitsByDate[key];
+    if (cached?.length) return cached;
+    return filterVisitsByDate(allVisits, selectedDate);
+  }, [selectedDate, allVisits, visitsByDate]);
+
+  const pickDate = (value: string) => {
+    setSelectedDate(value);
+    setCalendarOpen(false);
+    if (value.trim()) {
+      const key = visitDateKey(value);
+      setVisitsByDate((prev) => ({
+        ...prev,
+        [key]: filterVisitsByDate(prev[ALL_VISITS_KEY] || [], value),
+      }));
+      void getUserSiteVisitsByDate(value).then((fresh) => {
+        setVisitsByDate((prev) => ({
+          ...prev,
+          [ALL_VISITS_KEY]: mergeVisits(prev[ALL_VISITS_KEY] || [], fresh),
+          [key]: fresh,
+        }));
+      });
+    }
+  };
+
+  const clearDateFilter = () => {
+    setSelectedDate("");
+    setCalendarOpen(false);
+  };
 
   useEffect(() => {
     setSelectedVisitIndex(0);
@@ -121,7 +153,7 @@ const SiteVisitsMap = () => {
     if (!MAPS_API_KEY) return;
     setMapsLoading(true);
     setMapsLoadError(null);
-    loadMapsApi(MAPS_API_KEY)
+    loadGoogleMapsApi(MAPS_API_KEY)
       .then(() => {
         setMapsReady(true);
         setMapsLoading(false);
@@ -184,14 +216,14 @@ const SiteVisitsMap = () => {
 
     const appendSuffix = (loc: string) => (/bengaluru|bangalore/i.test(loc) ? loc : `${loc}, Bengaluru, India`);
     const geocoder = new google.maps.Geocoder();
-    const geocodeAddress = async (address: string): Promise<any | null> => {
-      const cached = geocodeCacheRef.current.get(address);
+    const geocodeAddress = async (cacheKey: string, address: string): Promise<any | null> => {
+      const cached = geocodeCacheRef.current.get(cacheKey);
       if (cached) return cached;
       return new Promise((resolve) => {
         geocoder.geocode({ address }, (results: any[], status: string) => {
           if (status === "OK" && results?.[0]?.geometry?.location) {
             const loc = results[0].geometry.location;
-            geocodeCacheRef.current.set(address, loc);
+            geocodeCacheRef.current.set(cacheKey, loc);
             resolve(loc);
             return;
           }
@@ -201,8 +233,13 @@ const SiteVisitsMap = () => {
     };
 
     const renderVisits = async () => {
-      const addresses = visits.map((visit) => appendSuffix(visit.location));
-      const resolved = await Promise.all(addresses.map((address) => geocodeAddress(address)));
+      const resolved = await Promise.all(
+        visits.map((visit, index) => {
+          const address = appendSuffix(visit.location);
+          const cacheKey = `${visitRowKey(visit, index)}::${address}`;
+          return geocodeAddress(cacheKey, address);
+        }),
+      );
       if (cancelled) return;
 
       const positions: Array<any | null> = new Array(visits.length).fill(null);
@@ -240,7 +277,7 @@ const SiteVisitsMap = () => {
         polylineRef.current = new google.maps.Polyline({
           path,
           geodesic: true,
-          strokeColor: "#8B1A1A",
+          strokeColor: BRAND_MAROON,
           strokeOpacity: 0.75,
           strokeWeight: 4,
           map: mapRef.current,
@@ -295,6 +332,25 @@ const SiteVisitsMap = () => {
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapsReady, visits, selectedVisitIndex]);
+
+  useEffect(() => {
+    if (!mapsReady || !mapRef.current || !mapContainerRef.current) return;
+
+    const triggerResize = () => {
+      if (mapRef.current) google.maps.event.trigger(mapRef.current, "resize");
+    };
+
+    window.addEventListener("resize", triggerResize);
+    const observer = new ResizeObserver(() => {
+      window.requestAnimationFrame(triggerResize);
+    });
+    observer.observe(mapContainerRef.current);
+
+    return () => {
+      window.removeEventListener("resize", triggerResize);
+      observer.disconnect();
+    };
+  }, [mapsReady, visits.length, selectedDate]);
 
   useEffect(() => {
     markersRef.current.forEach((marker, i) => {
@@ -359,7 +415,7 @@ const SiteVisitsMap = () => {
 
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border border-border/60 bg-[linear-gradient(135deg,hsl(var(--primary)/0.12),transparent_45%),hsl(var(--card))] p-5 sm:p-6">
+      <div className="rounded-2xl border border-border/60 bg-card p-5 sm:p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Visit Planner</p>
@@ -379,35 +435,101 @@ const SiteVisitsMap = () => {
       <Card>
         <CardHeader className="pb-4">
           <CardTitle className="flex items-center gap-2">
-            <Calendar className="h-5 w-5" />
+            <CalendarIcon className="h-5 w-5" />
             Filter by Date
           </CardTitle>
           <CardDescription>
             Leave date empty to view all visits. Pick a date when you want a day-wise route.
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          <div className="flex flex-col sm:flex-row gap-3 items-stretch">
-            <Input
+        <CardContent className="space-y-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-12 w-full justify-between rounded-xl border-border/70 px-4 text-left font-normal sm:flex-1"
+                >
+                  <span className={selectedDate ? "text-foreground" : "text-muted-foreground"}>
+                    {selectedDate
+                      ? format(parseISO(selectedDate), "EEEE, d MMMM yyyy")
+                      : "Choose a visit date"}
+                  </span>
+                  <ChevronDown className="h-4 w-4 shrink-0 opacity-60" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-auto p-0" align="start">
+                <Calendar
+                  mode="single"
+                  selected={selectedDate ? parseISO(selectedDate) : undefined}
+                  onSelect={(day) => {
+                    if (day) pickDate(format(day, "yyyy-MM-dd"));
+                  }}
+                  disabled={(day) => {
+                    const key = format(day, "yyyy-MM-dd");
+                    return key < todayDate || key > maxDate;
+                  }}
+                  initialFocus
+                />
+              </PopoverContent>
+            </Popover>
+            <input
+              ref={hiddenDateInputRef}
               type="date"
               value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
               min={todayDate}
               max={maxDate}
-              className="flex-1"
+              onChange={(e) => pickDate(e.target.value)}
+              onInput={(e) => pickDate((e.target as HTMLInputElement).value)}
+              className="sr-only"
+              tabIndex={-1}
+              aria-hidden
             />
             <Button
-              onClick={() => setSelectedDate("")}
+              type="button"
+              variant="secondary"
+              className="h-12 shrink-0 rounded-xl"
+              onClick={() => hiddenDateInputRef.current?.showPicker?.() ?? hiddenDateInputRef.current?.click()}
+            >
+              <CalendarIcon className="mr-2 h-4 w-4" />
+              System picker
+            </Button>
+            <Button
+              onClick={clearDateFilter}
               disabled={!selectedDate}
               variant="secondary"
-              className="shrink-0"
+              className="h-12 shrink-0 rounded-xl"
             >
               Show All
             </Button>
-            <Button onClick={() => void fetchVisitsForDate(selectedDate)} disabled={loading} variant="outline" className="shrink-0">
+            <Button onClick={() => void fetchAllVisits()} disabled={loading} variant="outline" className="h-12 shrink-0 rounded-xl">
               {loading ? "Loading…" : "Refresh"}
             </Button>
           </div>
+          {scheduledDateKeys.length > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              <span className="w-full text-xs font-medium text-muted-foreground">Your scheduled dates</span>
+              {scheduledDateKeys.map((dateKey) => (
+                <button
+                  key={dateKey}
+                  type="button"
+                  onClick={() => pickDate(dateKey)}
+                  className={cn(
+                    "rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors",
+                    selectedDate === dateKey
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border/70 bg-muted/40 text-foreground hover:bg-muted",
+                  )}
+                >
+                  {format(parseISO(dateKey), "d MMM yyyy")}
+                  <span className="ml-1.5 opacity-80">
+                    ({filterVisitsByDate(allVisits, dateKey).length})
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : null}
         </CardContent>
       </Card>
 
@@ -423,7 +545,7 @@ const SiteVisitsMap = () => {
             <CardContent className="space-y-2">
               {visits.map((visit, index) => (
                 <button
-                  key={visit.id || visit._id || `${visit.projectId}-${index}`}
+                  key={visitRowKey(visit, index)}
                   type="button"
                   onClick={() => setSelectedVisitIndex(index)}
                   className={`w-full rounded-xl border px-3 py-3 text-left transition ${
@@ -439,7 +561,7 @@ const SiteVisitsMap = () => {
                         {formatVisitTimeDisplay(visit.time)}
                       </Badge>
                       <Badge variant="outline" className="text-xs">
-                        {visit.date ? format(new Date(visit.date), "dd MMM") : "-"}
+                        {visit.date ? format(parseISO(visitDateKey(visit.date)), "dd MMM") : "-"}
                       </Badge>
                     </div>
                   </div>
@@ -455,13 +577,13 @@ const SiteVisitsMap = () => {
               <CardTitle className="flex items-center gap-2">
                 <Route className="h-5 w-5" />
                 {selectedDate
-                  ? `Route map — ${format(new Date(selectedDate), "MMM dd, yyyy")}`
+                  ? `Route map — ${format(parseISO(selectedDate), "MMM dd, yyyy")}`
                   : "Route map — all visits"}
               </CardTitle>
               <CardDescription>Click a stop below to focus the map. Numbered pins match your visit order.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="relative overflow-hidden rounded-2xl border bg-muted/30">
+              <div className="relative isolate overflow-hidden rounded-2xl border border-border/60 bg-muted/20">
                 {shouldUseIframeMap && embeddedMapUrl ? (
                   <iframe
                     title="Site visits map fallback"
@@ -475,19 +597,19 @@ const SiteVisitsMap = () => {
                   <div ref={mapContainerRef} className="h-[420px] w-full" />
                 )}
                 {!MAPS_API_KEY ? (
-                  <div className="absolute inset-0 z-10 flex h-[420px] flex-col items-center justify-center gap-3 bg-muted/80 text-muted-foreground backdrop-blur-[1px]">
+                  <div className="absolute inset-0 z-10 flex h-[420px] flex-col items-center justify-center gap-3 bg-background/95 text-muted-foreground">
                     <AlertCircle className="h-8 w-8 opacity-50" />
                     <p className="text-sm font-medium">Google Maps API key not configured</p>
                     <p className="text-xs text-center max-w-xs">Add <code className="bg-muted px-1 rounded">VITE_GOOGLE_MAPS_API_KEY</code> to your environment and rebuild.</p>
                   </div>
                 ) : mapsLoadError && !shouldUseIframeMap ? (
-                  <div className="absolute inset-0 z-10 flex h-[420px] flex-col items-center justify-center gap-3 bg-muted/80 text-muted-foreground backdrop-blur-[1px]">
+                  <div className="absolute inset-0 z-10 flex h-[420px] flex-col items-center justify-center gap-3 bg-background/95 text-muted-foreground">
                     <AlertCircle className="h-8 w-8 text-destructive/70" />
                     <p className="text-sm font-medium text-foreground">Could not load Google Maps</p>
                     <p className="text-xs text-center max-w-xs">{mapsLoadError}</p>
                   </div>
                 ) : !mapsReady && !shouldUseIframeMap ? (
-                  <div className="absolute inset-0 z-10 flex h-[420px] flex-col items-center justify-center gap-3 bg-muted/80 text-muted-foreground backdrop-blur-[1px]">
+                  <div className="absolute inset-0 z-10 flex h-[420px] flex-col items-center justify-center gap-3 bg-background/95 text-muted-foreground">
                     <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
                     <p className="text-sm font-medium">{mapsLoading ? "Loading Google Maps..." : "Preparing map..."}</p>
                   </div>
@@ -571,7 +693,7 @@ const SiteVisitsMap = () => {
                   <div className="rounded-xl border p-3">
                     <p className="text-xs uppercase tracking-wide text-muted-foreground">Date</p>
                     <p className="mt-1 font-semibold text-foreground">
-                      {activeVisit?.date ? format(new Date(activeVisit.date), "dd MMM") : "-"}
+                      {activeVisit?.date ? format(parseISO(visitDateKey(activeVisit.date)), "dd MMM") : "-"}
                     </p>
                   </div>
                   <div className="rounded-xl border p-3">

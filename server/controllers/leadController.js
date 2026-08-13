@@ -3,7 +3,9 @@ const Lead = require('../models/Lead');
 const User = require('../models/User');
 const Project = require('../models/Project');
 const { logUserActivity } = require('../utils/activityLogger');
-const { appendWhyPropzSheet, appendWhatsAppSheet, isWhyPropzLead } = require('../utils/googleSheets');
+const { appendWhyPropzSheet, appendWhatsAppSheet, appendLeadCaptureSheet, isWhyPropzLead } = require('../utils/googleSheets');
+const { sendMetaCapiEvent, leadToMetaCustomData } = require('../services/metaCapiService');
+const { clampString, isValidEmail, PUBLIC_LEAD_LIMITS, isDataConsentProvided } = require('../utils/inputValidation');
 
 /** Canonical pipeline (API + new records). Legacy DB values normalized in serializeLead. */
 const STATUS_VALUES = [
@@ -109,11 +111,8 @@ const normalizeFollowUpDate = (value) => {
 };
 
 const parsePagination = (query) => {
-  const page = Math.max(parseInt(query.page, 10) || 1, 1);
-  const limit = Math.max(parseInt(query.limit, 10) || 20, 1);
-  const skip = (page - 1) * limit;
-
-  return { page, limit, skip };
+  const { parseSafePagination } = require('../utils/adminRequestValidation');
+  return parseSafePagination(query, { defaultLimit: 20, maxLimit: 100 });
 };
 
 /** Escape special regex characters to prevent ReDoS from untrusted query strings. */
@@ -199,124 +198,75 @@ const buildLeadFilter = (query) => {
 
 const createLead = async (req, res, next) => {
   try {
-    const allowedKeys = [
-      'name',
-      'phone',
-      'email',
-      'budget',
-      'configuration',
-      'location',
-      'projectInterested',
-      'source',
-      'status',
-      'nextFollowUpAt',
-      'note',
-      'userId',
-      'selectedProjects',
-      'preferredVisitDate',
-      'preferredVisitTime',
-      'assignedAgent',
-    ];
-    const unknownKeys = collectUnknownKeys(req.body, allowedKeys);
-    if (unknownKeys.length) {
+    const { parseLeadCreateBody } = require('../utils/requestValidation');
+    const actorRole = req.user?.role ? String(req.user.role) : null;
+    const parsed = parseLeadCreateBody(req.body, { actorRole });
+    if (!parsed.ok) {
       return next({
         statusCode: 400,
         message: 'Validation failed',
-        errors: [`Unsupported fields: ${unknownKeys.join(', ')}`],
+        errors: parsed.errors,
       });
     }
 
-    const errors = [];
-    const { name } = req.body;
-    const normalizedPhone = normalizePhone(req.body.phone);
-    const normalizedName = String(name || '').trim();
+    const v = parsed.value;
 
-    if (!normalizedName) {
-      errors.push('Lead name is required');
-    }
-
-    if (!/^\d{10}$/.test(normalizedPhone)) {
-      errors.push('Phone number must be exactly 10 digits');
-    }
-
-    if (req.body.source !== undefined && !SOURCE_VALUES.includes(req.body.source)) {
-      errors.push('Invalid source');
-    }
-
-    if (req.body.status !== undefined && !STATUS_VALUES.includes(req.body.status)) {
-      errors.push('Invalid status');
-    }
-
-    if (errors.length) {
+    if (!req.user && !v.dataConsent) {
       return next({
         statusCode: 400,
         message: 'Validation failed',
-        errors,
+        errors: ['Data processing consent is required'],
       });
     }
 
     const actorName = req.user?.name || 'System';
-    const noteBody = sanitizeNote(req.body.note);
-    const nextFollowUpAt = normalizeFollowUpDate(req.body.nextFollowUpAt);
+    const noteBody = sanitizeNote(v.note);
 
-    if (req.body.nextFollowUpAt !== undefined && nextFollowUpAt === undefined) {
-      return next({
-        statusCode: 400,
-        message: 'Validation failed',
-        errors: ['Invalid follow-up date'],
-      });
+    // Assignment is server-controlled. Agents auto-assign to self; everyone else gets default assignee.
+    let assignedAgent = null;
+    if (req.user?.role === 'agent') {
+      assignedAgent = req.user._id;
+    } else {
+      assignedAgent = await resolveDefaultAssignee();
+    }
+
+    let source = v.source;
+    if (req.user?.role === 'agent' && (!source || source === 'Website')) {
+      source = 'CRM';
     }
 
     const leadPayload = {
-      name: normalizedName,
-      phone: normalizedPhone,
-      budget: String(req.body.budget || '').trim(),
-      configuration: String(req.body.configuration || '').trim(),
-      location: String(req.body.location || '').trim(),
-      projectInterested: String(req.body.projectInterested || '').trim(),
-      source:
-        req.body.source && SOURCE_VALUES.includes(req.body.source) ? req.body.source : 'Website',
-      status:
-        req.body.status && STATUS_VALUES.includes(req.body.status) ? req.body.status : 'New',
-      nextFollowUpAt,
+      name: v.name,
+      phone: v.phone,
+      budget: v.budget,
+      configuration: v.configuration,
+      location: v.location,
+      projectInterested: v.projectInterested || v.projectName,
+      leadSource: v.leadSource,
+      pageUrl: v.pageUrl,
+      pageType: v.pageType,
+      projectId: v.projectId,
+      projectName: v.projectName || v.projectInterested,
+      deviceType: v.deviceType,
+      source,
+      status: 'New',
+      assignedAgent,
+      nextFollowUpAt: null,
       notes: noteBody
         ? [{ body: noteBody, createdBy: actorName, createdAt: new Date() }]
         : [],
       activityTimeline: [
         createActivityEntry('Lead created', actorName, 'created'),
         ...(noteBody ? [createActivityEntry('Added an internal note', actorName, 'note')] : []),
-        ...(nextFollowUpAt
-          ? [
-              createActivityEntry(
-                `Scheduled follow-up for ${nextFollowUpAt.toLocaleDateString('en-IN')}`,
-                actorName,
-                'follow-up',
-              ),
-            ]
-          : []),
       ],
-      userId: String(req.body.userId || req.user?._id || '').trim(),
-      selectedProjects: normalizeStringArray(req.body.selectedProjects),
-      preferredVisitDate: String(req.body.preferredVisitDate || '').trim(),
-      preferredVisitTime: String(req.body.preferredVisitTime || '').trim(),
+      userId: String(v.userId || req.user?._id || '').trim().slice(0, PUBLIC_LEAD_LIMITS.userId),
+      selectedProjects: v.selectedProjects,
+      preferredVisitDate: v.preferredVisitDate,
+      preferredVisitTime: v.preferredVisitTime,
     };
 
-    const trimmedEmail = String(req.body.email || '').trim().toLowerCase();
-    if (trimmedEmail) {
-      leadPayload.email = trimmedEmail;
-    }
-
-    if (req.body.assignedAgent !== undefined && req.user?.role !== 'agent') {
-      leadPayload.assignedAgent = req.body.assignedAgent || null;
-    }
-
-    if (req.user?.role === 'agent') {
-      leadPayload.assignedAgent = req.user._id;
-      if (!leadPayload.source || leadPayload.source === 'Website') {
-        leadPayload.source = 'CRM';
-      }
-    } else if (req.body.assignedAgent !== undefined) {
-      leadPayload.assignedAgent = req.body.assignedAgent || null;
+    if (v.email) {
+      leadPayload.email = v.email;
     }
 
     const lead = await Lead.create(leadPayload);
@@ -350,16 +300,34 @@ const getLeadSort = (query) => {
 
 const getLeads = async (req, res, next) => {
   try {
-    const filter = buildLeadFilter(req.query);
+    const { parseLeadListQuery } = require('../utils/adminRequestValidation');
+    const parsed = parseLeadListQuery(req.query);
+    if (!parsed.ok) {
+      return next({ statusCode: 400, message: 'Validation failed', errors: parsed.errors });
+    }
+
+    const q = parsed.value;
+    const filter = buildLeadFilter({
+      status: q.status,
+      pipeline: q.pipeline,
+      phone: q.phone,
+      location: q.location,
+      projectInterested: q.projectInterested,
+      source: q.source,
+      search: q.search,
+      followUp: q.followUp,
+      followUpFrom: q.followUpFrom,
+      followUpTo: q.followUpTo,
+    });
     if (req.restrictToAssignedLeads && req.user?._id) {
       filter.assignedAgent = req.user._id;
     }
-    const { page, limit, skip } = parsePagination(req.query);
+    const { page, limit, skip } = q;
 
     const [rawLeads, totalItems] = await Promise.all([
       Lead.find(filter)
         .populate('assignedAgent', 'name phone email role')
-        .sort(getLeadSort(req.query))
+        .sort(getLeadSort({ sort: q.sort }))
         .skip(skip)
         .limit(limit),
       Lead.countDocuments(filter),
@@ -689,6 +657,18 @@ const createPublicLead = async (req, res, next) => {
       'recaptchaToken',
       'turnstileToken',
       'captchaToken',
+      /** Meta CAPI dedup (sent by public lead forms after OTP / when logged in) */
+      'metaEventId',
+      'eventSourceUrl',
+      'fbp',
+      'fbc',
+      'dataConsent',
+      'leadSource',
+      'pageUrl',
+      'pageType',
+      'projectId',
+      'projectName',
+      'deviceType',
     ];
     const unknownKeys = collectUnknownKeys(req.body, allowedKeys);
     if (unknownKeys.length) {
@@ -707,8 +687,8 @@ const createPublicLead = async (req, res, next) => {
     const actorName = 'Website';
     const { name } = req.body;
     const normalizedPhone = normalizePhone(req.body.phone);
-    const normalizedName = String(name || '').trim();
-    const source = String(req.body.source || '').trim();
+    const normalizedName = clampString(name, PUBLIC_LEAD_LIMITS.name);
+    const source = clampString(req.body.source, 40);
 
     if (!normalizedName) {
       errors.push('Lead name is required');
@@ -722,6 +702,29 @@ const createPublicLead = async (req, res, next) => {
       errors.push('Invalid source');
     }
 
+    const trimmedEmail = String(req.body.email || '').trim().toLowerCase();
+    if (trimmedEmail && !isValidEmail(trimmedEmail)) {
+      errors.push('Invalid email format');
+    }
+
+    const noteBody = sanitizeNote(clampString(req.body.note, PUBLIC_LEAD_LIMITS.note));
+    const budget = clampString(req.body.budget, PUBLIC_LEAD_LIMITS.budget);
+    const configuration = clampString(req.body.configuration, PUBLIC_LEAD_LIMITS.configuration);
+    const location = clampString(req.body.location, PUBLIC_LEAD_LIMITS.location);
+    const projectInterested = clampString(req.body.projectInterested, PUBLIC_LEAD_LIMITS.projectInterested);
+    const preferredVisitDate = clampString(req.body.preferredVisitDate, PUBLIC_LEAD_LIMITS.preferredVisitDate);
+    const preferredVisitTime = clampString(req.body.preferredVisitTime, PUBLIC_LEAD_LIMITS.preferredVisitTime);
+    const userId = clampString(req.body.userId, PUBLIC_LEAD_LIMITS.userId);
+    const leadSource = clampString(req.body.leadSource, PUBLIC_LEAD_LIMITS.leadSource);
+    const pageUrl = clampString(req.body.pageUrl || req.body.eventSourceUrl, PUBLIC_LEAD_LIMITS.pageUrl);
+    const pageType = clampString(req.body.pageType, PUBLIC_LEAD_LIMITS.pageType);
+    const projectId = clampString(req.body.projectId, PUBLIC_LEAD_LIMITS.projectId);
+    const projectName = clampString(
+      req.body.projectName || req.body.projectInterested,
+      PUBLIC_LEAD_LIMITS.projectName,
+    );
+    const deviceType = clampString(req.body.deviceType, PUBLIC_LEAD_LIMITS.deviceType);
+
     if (errors.length) {
       return next({
         statusCode: 400,
@@ -730,7 +733,7 @@ const createPublicLead = async (req, res, next) => {
       });
     }
 
-    const noteBody = sanitizeNote(req.body.note);
+    const noteBodyResolved = noteBody;
     const nextFollowUpAt = normalizeFollowUpDate(req.body.nextFollowUpAt);
 
     if (req.body.nextFollowUpAt !== undefined && nextFollowUpAt === undefined) {
@@ -746,20 +749,26 @@ const createPublicLead = async (req, res, next) => {
     const leadPayload = {
       name: normalizedName,
       phone: normalizedPhone,
-      budget: String(req.body.budget || '').trim(),
-      configuration: String(req.body.configuration || '').trim(),
-      location: String(req.body.location || '').trim(),
-      projectInterested: String(req.body.projectInterested || '').trim(),
+      budget,
+      configuration,
+      location,
+      projectInterested: projectInterested || projectName,
+      leadSource,
+      pageUrl,
+      pageType,
+      projectId,
+      projectName: projectName || projectInterested,
+      deviceType,
       source,
       status: 'New',
       assignedAgent,
       nextFollowUpAt,
-      notes: noteBody
-        ? [{ body: noteBody, createdBy: actorName, createdAt: new Date() }]
+      notes: noteBodyResolved
+        ? [{ body: noteBodyResolved, createdBy: actorName, createdAt: new Date() }]
         : [],
       activityTimeline: [
         createActivityEntry('Lead created (public)', actorName, 'created'),
-        ...(noteBody ? [createActivityEntry('Added an internal note', actorName, 'note')] : []),
+        ...(noteBodyResolved ? [createActivityEntry('Added an internal note', actorName, 'note')] : []),
         ...(nextFollowUpAt
           ? [
               createActivityEntry(
@@ -770,29 +779,29 @@ const createPublicLead = async (req, res, next) => {
             ]
           : []),
       ],
-      userId: String(req.body.userId || '').trim(),
+      userId,
       selectedProjects: normalizeStringArray(req.body.selectedProjects),
-      preferredVisitDate: String(req.body.preferredVisitDate || '').trim(),
-      preferredVisitTime: String(req.body.preferredVisitTime || '').trim(),
+      preferredVisitDate,
+      preferredVisitTime,
     };
 
-    const trimmedEmail = String(req.body.email || '').trim().toLowerCase();
     if (trimmedEmail) {
       leadPayload.email = trimmedEmail;
     }
 
     const lead = await Lead.create(leadPayload);
 
-    if (isWhyPropzLead(leadPayload.projectInterested)) {
+    if (isWhyPropzLead(leadPayload.projectInterested, leadPayload.leadSource)) {
       const notePreview =
         Array.isArray(lead.notes) && lead.notes[0]?.body ? String(lead.notes[0].body).slice(0, 500) : '';
       appendWhyPropzSheet({
         name: lead.name,
         phone: lead.phone,
         email: lead.email || '',
-        projectInterested: lead.projectInterested || '',
+        projectInterested: lead.projectInterested || lead.leadSource || '',
         location: lead.location || '',
         source: lead.source || '',
+        leadSource: lead.leadSource || '',
         budget: lead.budget || '',
         note: notePreview,
         leadId: String(lead._id),
@@ -803,9 +812,56 @@ const createPublicLead = async (req, res, next) => {
       appendWhatsAppSheet({
         name: lead.name,
         phone: lead.phone,
-        projectInterested: lead.projectInterested || '',
+        projectInterested: lead.projectInterested || lead.projectName || '',
+        projectName: lead.projectName || '',
         location: lead.location || '',
+        pageUrl: lead.pageUrl || '',
         leadId: String(lead._id),
+      });
+    }
+
+    appendLeadCaptureSheet({
+      name: lead.name,
+      phone: lead.phone,
+      projectName: lead.projectName || lead.projectInterested || '',
+      projectInterested: lead.projectInterested || '',
+      pageUrl: lead.pageUrl || '',
+      pageType: lead.pageType || '',
+      leadSource: lead.leadSource || lead.source || '',
+      source: lead.source || '',
+      deviceType: lead.deviceType || '',
+      status: lead.status || 'New',
+      leadId: String(lead._id),
+    });
+
+    const metaEventId = String(req.body.metaEventId || '').trim();
+    if (metaEventId) {
+      const sourceLower = String(lead.source || '').toLowerCase();
+      const nameParts = String(lead.name || '').trim().split(/\s+/);
+      const clientIp =
+        String(req.headers['x-forwarded-for'] || '')
+          .split(',')[0]
+          .trim() || req.socket?.remoteAddress || '';
+
+      sendMetaCapiEvent({
+        eventName: 'Lead',
+        eventId: metaEventId,
+        eventSourceUrl: String(req.body.eventSourceUrl || req.get('referer') || '').trim(),
+        customData: leadToMetaCustomData(lead, {
+          contact_method: sourceLower === 'whatsapp' ? 'whatsapp' : 'form',
+        }),
+        userData: {
+          phone: lead.phone,
+          email: lead.email,
+          firstName: nameParts[0],
+          lastName: nameParts.slice(1).join(' ') || undefined,
+        },
+        fbp: String(req.body.fbp || '').trim(),
+        fbc: String(req.body.fbc || '').trim(),
+        clientIpAddress: clientIp,
+        clientUserAgent: String(req.get('user-agent') || ''),
+      }).catch((err) => {
+        console.error('[meta-capi] Lead', metaEventId, err?.message || err);
       });
     }
 

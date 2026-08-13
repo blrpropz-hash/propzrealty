@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
 import { isAxiosError } from "axios";
-import * as pdfjsLib from "pdfjs-dist";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -11,10 +10,39 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Project } from "@/services/projectService";
-import { generateProjectSeoWithClaude, extractProjectFromBrochure } from "@/services/seoService";
+import { Project, publishProjectLayout, rollbackProjectLayout } from "@/services/projectService";
+import {
+  generateProjectSeoWithClaude,
+  extractProjectFromBrochure,
+  importProjectWriteup,
+  type GoogleDocWriteupImport,
+} from "@/services/seoService";
 import { apiClient } from "@/lib/apiClient";
-import { parseGoogleMapLocation } from "@/lib/mapLocation";
+import { extractLatLngFromMapLink, parseGoogleMapLocation } from "@/lib/mapLocation";
+import AdminProjectAboutEditor from "@/components/admin/AdminProjectAboutEditor";
+import AdminFloorPlansSectionEditor from "@/components/admin/AdminFloorPlansSectionEditor";
+import AdminSectionShell from "@/components/admin/AdminSectionShell";
+import AdminSectionCopyFields from "@/components/admin/AdminSectionCopyFields";
+import AdminHighlightsEditor from "@/components/admin/AdminHighlightsEditor";
+import AdminFaqSectionEditor from "@/components/admin/AdminFaqSectionEditor";
+import MediaPicker from "@/components/admin/MediaPicker";
+import MasterPlanEditor from "@/components/admin/cms/MasterPlanEditor";
+import ProjectLayoutEditor from "@/components/admin/cms/ProjectLayoutEditor";
+import {
+  ProjectCompletenessMeter,
+  ProjectLocationCmsFields,
+  ProjectSeoCmsFields,
+  ProjectVisibilityCmsFields,
+} from "@/components/admin/ProjectCmsEnhancements";
+import { FolderOpen, Loader2, Upload } from "lucide-react";
+import { normalizeHighlightItems } from "@/lib/projectHighlights";
+import { mergeProjectFaqsForImport, normalizeFaqInputs, type ProjectFaqInput } from "@/lib/projectFaqs";
+import type { ProjectDetailSections, ProjectSectionKey } from "@/lib/projectDetailSections";
+import { getDefaultSectionCopy, getProjectPublicName } from "@/lib/projectDetailSections";
+import { buildLegacySizeField, normalizeUnitConfigRow } from "@/lib/unitConfigAreas";
+import type { ProjectMasterPlan, ProjectPageLayout } from "@/cms/types";
+import { emptyMasterPlan, emptyPageLayout } from "@/cms/types";
+import { DEFAULT_PROJECT_NAV, seedProjectPageBlocks } from "@/lib/seedProjectBlocks";
 
 interface ProjectFormProps {
   initialData?: Project;
@@ -66,10 +94,13 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
   const normalizeData = (data?: Project): Project => {
     const defaults = {
       name: "",
+      slug: "",
       developer: "",
       location: "",
       locationLink: "",
       area: "",
+      latitude: null as number | null,
+      longitude: null as number | null,
       type: "apartment" as const,
       status: "New Launch" as const,
       priceRange: "",
@@ -77,6 +108,9 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
       sizes: "",
       units: "",
       description: "",
+      publicDisplayName: "",
+      heroTitle: "",
+      detailSections: {} as ProjectDetailSections,
       amenities: [] as string[],
       possession: "",
       rera: "",
@@ -87,14 +121,40 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
       seoTitle: "",
       seoDescription: "",
       seoKeywords: [] as string[],
+      canonicalUrl: "",
+      ogImage: "",
+      schemaMarkup: "",
+      faqs: [] as ProjectFaqInput[],
+      highlightItems: [] as { label: string; value: string }[],
+      specifications: [] as { label: string; value: string }[],
+      connectivity: [] as { label: string; value: string }[],
+      nearbyPlaces: [] as { category?: string; name: string; distance?: string }[],
       favicon: "",
-      unitConfigs: [] as { type: string; size: string; price: string }[],
+      unitConfigs: [] as {
+        type: string;
+        size?: string;
+        superBuiltUp?: string;
+        carpetArea?: string;
+        price: string;
+        floorPlanUrl?: string;
+        floorPlanAlt?: string;
+      }[],
       phone: "",
       whatsapp: "",
       virtualTour: "",
+      youtubeUrl: "",
+      instagramReelUrl: "",
       brochureUrl: "",
       costSheetUrl: "",
       developerId: "",
+      isFeatured: false,
+      isTrending: false,
+      isLuxury: false,
+      isReadyToMove: false,
+      isNewLaunch: false,
+      isPublished: true,
+      pageLayout: emptyPageLayout() as Project["pageLayout"],
+      masterPlan: emptyMasterPlan() as Project["masterPlan"],
     };
 
     if (!data) {
@@ -103,6 +163,7 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
 
     return {
       ...data,
+      slug: data.slug || "",
       developerId:
         typeof data.developerId === "string"
           ? data.developerId
@@ -134,11 +195,43 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
         : typeof data.seoKeywords === "string"
         ? data.seoKeywords.length > 0 ? [data.seoKeywords] : []
         : [],
-      unitConfigs: Array.isArray(data.unitConfigs)
+      latitude: typeof data.latitude === "number" ? data.latitude : data.latitude ?? null,
+      longitude: typeof data.longitude === "number" ? data.longitude : data.longitude ?? null,
+      canonicalUrl: data.canonicalUrl || "",
+      ogImage: data.ogImage || "",
+      schemaMarkup: data.schemaMarkup || "",
+      specifications: Array.isArray(data.specifications) ? data.specifications : [],
+      connectivity: Array.isArray(data.connectivity) ? data.connectivity : [],
+      nearbyPlaces: Array.isArray(data.nearbyPlaces) ? data.nearbyPlaces : [],
+      faqs: normalizeFaqInputs(data.faqs),
+      highlightItems: normalizeHighlightItems(data.highlightItems, data),
+      publicDisplayName: data.publicDisplayName || "",
+      heroTitle: data.heroTitle || "",
+      detailSections:
+        data.detailSections && typeof data.detailSections === "object"
+          ? (data.detailSections as ProjectDetailSections)
+          : {},
+      unitConfigs: (Array.isArray(data.unitConfigs)
         ? data.unitConfigs
         : Array.isArray(data.unitConfigs) === false && data.unitConfigs
-        ? [data.unitConfigs]
-        : [],
+          ? [data.unitConfigs]
+          : []
+      ).map((unit) => normalizeUnitConfigRow(unit)),
+      isFeatured: Boolean(data.isFeatured),
+      isTrending: Boolean(data.isTrending),
+      isLuxury: Boolean(data.isLuxury),
+      isReadyToMove: Boolean(data.isReadyToMove),
+      isNewLaunch: Boolean(data.isNewLaunch),
+      isPublished: data.isPublished !== false,
+      pageLayout: {
+        ...emptyPageLayout(),
+        ...(data.pageLayout || {}),
+        blocks: Array.isArray(data.pageLayout?.blocks) ? data.pageLayout.blocks : [],
+      } as Project["pageLayout"],
+      masterPlan: {
+        ...emptyMasterPlan(),
+        ...(data.masterPlan || {}),
+      } as Project["masterPlan"],
     };
   };
 
@@ -150,31 +243,159 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
     }
   }, [initialData]);
 
-  const [uploadingCover, setUploadingCover] = useState(false);
-  const [uploadingGallery, setUploadingGallery] = useState(false);
-  const [uploadingVirtualTour, setUploadingVirtualTour] = useState(false);
-  const [uploadingFavicon, setUploadingFavicon] = useState(false);
-  const [uploadingBrochureAsset, setUploadingBrochureAsset] = useState(false);
-  const [uploadingCostSheetAsset, setUploadingCostSheetAsset] = useState(false);
   const [generatingSeo, setGeneratingSeo] = useState(false);
   const [extractingBrochure, setExtractingBrochure] = useState(false);
+  const [googleDocUrl, setGoogleDocUrl] = useState("");
+  const [importingWriteup, setImportingWriteup] = useState(false);
   const [developerOptions, setDeveloperOptions] = useState<DeveloperOption[]>([]);
+  const [mediaPicker, setMediaPicker] = useState<null | {
+    kind: "cover" | "gallery" | "virtualTour" | "brochure" | "costSheet" | "favicon" | "ogImage" | "floorPlan";
+    index?: number;
+  }>(null);
+  const [directUploading, setDirectUploading] = useState<string | null>(null);
+  const [error, setError] = useState<string>("");
+  const [success, setSuccess] = useState<string>("");
+  const [galleryPickerOpen, setGalleryPickerOpen] = useState(false);
+  const [layoutPublishing, setLayoutPublishing] = useState(false);
+  const projectId = String(initialData?.id || initialData?._id || "");
   const MAX_PDF_PAGES_FOR_GALLERY = 8;
+  const brochureFileRef = useRef<HTMLInputElement>(null);
+  const writeupDocxRef = useRef<HTMLInputElement>(null);
   const coverFileRef = useRef<HTMLInputElement>(null);
   const galleryFileRef = useRef<HTMLInputElement>(null);
-  const virtualTourFileRef = useRef<HTMLInputElement>(null);
-  const brochureFileRef = useRef<HTMLInputElement>(null);
-  const brochureAssetRef = useRef<HTMLInputElement>(null);
-  const costSheetAssetRef = useRef<HTMLInputElement>(null);
-  const faviconFileRef = useRef<HTMLInputElement>(null);
+  const floorPlanFileRefs = useRef<Record<number, HTMLInputElement | null>>({});
+  const brochurePdfFileRef = useRef<HTMLInputElement>(null);
+  const costSheetFileRef = useRef<HTMLInputElement>(null);
 
-  const uploadImage = async (file: File, altText: string): Promise<string> => {
+  const uploadAsset = async (
+    file: File,
+    altText: string,
+    mediaType?: "image" | "brochure" | "document",
+  ): Promise<string> => {
     if (onUploadAsset) return onUploadAsset(file, altText);
     const fd = new FormData();
     fd.append("file", file);
     if (altText) fd.append("altText", altText);
+    if (mediaType) fd.append("mediaType", mediaType);
+    const title = file.name.replace(/\.[^.]+$/, "").slice(0, 160);
+    if (title) fd.append("title", title);
+    fd.append("folder", "projects");
     const res = await apiClient.post("/admin/upload", fd);
     return res.data.data.fileUrl as string;
+  };
+
+  const uploadImage = async (file: File, altText: string): Promise<string> =>
+    uploadAsset(file, altText, "image");
+
+  const handleDirectDocUpload = async (
+    files: FileList | File[] | null,
+    target: "brochure" | "costSheet",
+  ) => {
+    const list = files ? Array.from(files) : [];
+    if (!list.length) return;
+    const file = list[0];
+    const okType =
+      file.type === "application/pdf" ||
+      file.type.startsWith("image/") ||
+      /\.(pdf|jpe?g|png|webp)$/i.test(file.name);
+    if (!okType) {
+      setError("Please upload a PDF or image file.");
+      return;
+    }
+    setDirectUploading(target);
+    setError("");
+    try {
+      const url = await uploadAsset(
+        file,
+        `${formData.name || "Project"} ${target === "brochure" ? "brochure" : "cost sheet"}`,
+        file.type === "application/pdf" || /\.pdf$/i.test(file.name)
+          ? "brochure"
+          : "document",
+      );
+      setFormData((prev) =>
+        target === "brochure"
+          ? { ...prev, brochureUrl: url }
+          : { ...prev, costSheetUrl: url },
+      );
+      setSuccess(
+        target === "brochure"
+          ? "Brochure uploaded. Save the project to keep it."
+          : "Cost sheet uploaded. Save the project to keep it.",
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "File upload failed. Please try again.",
+      );
+    } finally {
+      setDirectUploading(null);
+      if (brochurePdfFileRef.current) brochurePdfFileRef.current.value = "";
+      if (costSheetFileRef.current) costSheetFileRef.current.value = "";
+    }
+  };
+
+  const handleDirectImageUpload = async (
+    files: FileList | File[] | null,
+    target: "cover" | "gallery" | "floorPlan",
+    unitIndex?: number,
+  ) => {
+    const list = files ? Array.from(files) : [];
+    if (!list.length) return;
+    const key =
+      target === "floorPlan" && typeof unitIndex === "number"
+        ? `floorPlan-${unitIndex}`
+        : target;
+    setDirectUploading(key);
+    setError("");
+    try {
+      if (target === "cover") {
+        const url = await uploadImage(
+          list[0],
+          String(formData.imageAlt || formData.name || "Project cover"),
+        );
+        setFormData((prev) => ({ ...prev, image: url }));
+      } else if (target === "gallery") {
+        const urls: string[] = [];
+        for (const file of list) {
+          urls.push(
+            await uploadImage(
+              file,
+              String(formData.name || "Project gallery image"),
+            ),
+          );
+        }
+        setFormData((prev) => {
+          const prevG = Array.isArray(prev.gallery) ? prev.gallery : [];
+          const nextGallery = [...new Set([...prevG, ...urls])];
+          return {
+            ...prev,
+            gallery: nextGallery,
+            galleryAlts: alignGalleryAlts(nextGallery, prev.galleryAlts),
+          };
+        });
+      } else if (target === "floorPlan" && typeof unitIndex === "number") {
+        const url = await uploadImage(
+          list[0],
+          `${formData.name || "Project"} floor plan`,
+        );
+        setFormData((prev) => {
+          const configs = Array.isArray(prev.unitConfigs) ? [...prev.unitConfigs] : [];
+          if (!configs[unitIndex]) return prev;
+          configs[unitIndex] = { ...configs[unitIndex], floorPlanUrl: url };
+          return { ...prev, unitConfigs: configs };
+        });
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Image upload failed. Please try again.",
+      );
+    } finally {
+      setDirectUploading(null);
+      if (coverFileRef.current) coverFileRef.current.value = "";
+      if (galleryFileRef.current) galleryFileRef.current.value = "";
+      if (typeof unitIndex === "number" && floorPlanFileRefs.current[unitIndex]) {
+        floorPlanFileRefs.current[unitIndex]!.value = "";
+      }
+    }
   };
 
   /**
@@ -204,6 +425,7 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
 
   const extractPdfPagesAsImages = async (pdfFile: File): Promise<File[]> => {
     try {
+      const pdfjsLib = await import("pdfjs-dist");
       // Use CDN worker to avoid hosting MIME misconfiguration for local .mjs assets.
       pdfjsLib.GlobalWorkerOptions.workerSrc =
         "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.8.69/pdf.worker.min.mjs";
@@ -262,108 +484,6 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
     }
   };
 
-  const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadingCover(true);
-    try {
-      const url = await uploadImage(file, formData.imageAlt || "");
-      setFormData((prev) => ({ ...prev, image: url }));
-    } catch {
-      setError("Cover image upload failed. Please try again.");
-    } finally {
-      setUploadingCover(false);
-      if (coverFileRef.current) coverFileRef.current.value = "";
-    }
-  };
-
-  const handleGalleryUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    if (!files.length) return;
-    setUploadingGallery(true);
-    try {
-      const urls = await Promise.all(files.map((f) => uploadImage(f, "")));
-      setFormData((prev) => {
-        const prevG = Array.isArray(prev.gallery) ? prev.gallery : [];
-        const nextGallery = [...prevG, ...urls];
-        return {
-          ...prev,
-          gallery: nextGallery,
-          galleryAlts: alignGalleryAlts(nextGallery, prev.galleryAlts),
-        };
-      });
-    } catch {
-      setError("Gallery upload failed. Please try again.");
-    } finally {
-      setUploadingGallery(false);
-      if (galleryFileRef.current) galleryFileRef.current.value = "";
-    }
-  };
-
-  const handleFaviconUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadingFavicon(true);
-    try {
-      const url = await uploadImage(file, `${formData.name || "Project"} favicon`);
-      setFormData((prev) => ({ ...prev, favicon: url }));
-    } catch {
-      setError("Favicon upload failed. Please try again.");
-    } finally {
-      setUploadingFavicon(false);
-      if (faviconFileRef.current) faviconFileRef.current.value = "";
-    }
-  };
-
-  const handleVirtualTourUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setUploadingVirtualTour(true);
-    try {
-      const url = await uploadImage(file, `${formData.name || "Project"} 360 view`);
-      setFormData((prev) => ({ ...prev, virtualTour: url }));
-    } catch {
-      setError("360 image upload failed. Please try again.");
-    } finally {
-      setUploadingVirtualTour(false);
-      if (virtualTourFileRef.current) virtualTourFileRef.current.value = "";
-    }
-  };
-
-  const handleBrochureAssetUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadingBrochureAsset(true);
-    try {
-      const url = await uploadImage(file, `${formData.name || "Project"} brochure`);
-      setFormData((prev) => ({ ...prev, brochureUrl: url }));
-    } catch {
-      setError("Brochure upload failed. Please try again.");
-    } finally {
-      setUploadingBrochureAsset(false);
-      if (brochureAssetRef.current) brochureAssetRef.current.value = "";
-    }
-  };
-
-  const handleCostSheetUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadingCostSheetAsset(true);
-    try {
-      const url = await uploadImage(file, `${formData.name || "Project"} cost sheet`);
-      setFormData((prev) => ({ ...prev, costSheetUrl: url }));
-    } catch {
-      setError("Cost sheet upload failed. Please try again.");
-    } finally {
-      setUploadingCostSheetAsset(false);
-      if (costSheetAssetRef.current) costSheetAssetRef.current.value = "";
-    }
-  };
-
-  const [error, setError] = useState<string>("");
-  const [success, setSuccess] = useState<string>("");
-
   useEffect(() => {
     const loadDevelopers = async () => {
       if (!showSeoFields) return;
@@ -397,12 +517,15 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
 
   const applyMapLinkSuggestion = (link: string) => {
     const parsed = parseGoogleMapLocation(link);
+    const coords = extractLatLngFromMapLink(link);
     setFormData((prev) => ({
       ...prev,
       locationLink: link,
       // Do not overwrite user-entered fields; fill only when empty.
       location: prev.location?.trim() ? prev.location : parsed.location || prev.location,
       area: prev.area?.trim() ? prev.area : parsed.area || prev.area,
+      // Always update coords from link when extractable.
+      ...(coords ? { latitude: coords.lat, longitude: coords.lng } : {}),
     }));
   };
 
@@ -448,7 +571,7 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
       ...prev,
       unitConfigs: [
         ...(prev.unitConfigs || []),
-        { type: "", size: "", price: "" },
+        { type: "", superBuiltUp: "", carpetArea: "", size: "", price: "", floorPlanUrl: "", floorPlanAlt: "" },
       ],
     }));
   };
@@ -462,7 +585,15 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
 
   const handleUnitConfigChange = (
     index: number,
-    field: keyof { type: string; size: string; price: string },
+    field: keyof {
+      type: string;
+      size?: string;
+      superBuiltUp?: string;
+      carpetArea?: string;
+      price: string;
+      floorPlanUrl?: string;
+      floorPlanAlt?: string;
+    },
     value: string
   ) => {
     setFormData((prev) => ({
@@ -471,6 +602,61 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
         i === index ? { ...config, [field]: value } : config
       ),
     }));
+  };
+
+  const clearFloorPlanImage = (index: number) => {
+    setFormData((prev) => ({
+      ...prev,
+      unitConfigs: (prev.unitConfigs || []).map((config, i) =>
+        i === index ? { ...config, floorPlanUrl: "", floorPlanAlt: "" } : config
+      ),
+    }));
+  };
+
+  const sectionDefaults = getDefaultSectionCopy(formData, getProjectPublicName(formData));
+  const ds = formData.detailSections || {};
+
+  const patchDetailSection = (
+    key: ProjectSectionKey,
+    field: "title" | "lead" | "intro" | "body",
+    value: string,
+  ) => {
+    setFormData((prev) => ({
+      ...prev,
+      detailSections: {
+        ...(prev.detailSections || {}),
+        [key]: {
+          ...(prev.detailSections?.[key] ?? {}),
+          [field]: value,
+        },
+      },
+    }));
+  };
+
+  /** Shared submit-payload builder — used by the form submit button and the layout publish/rollback actions. */
+  const buildSubmitData = (overrides?: Partial<Project>): Project => {
+    const base: Project = { ...formData, ...(overrides || {}) };
+    const g = Array.isArray(base.gallery) ? base.gallery : [];
+    return {
+      ...base,
+      gallery: g,
+      galleryAlts: alignGalleryAlts(g, base.galleryAlts),
+      detailSections: base.detailSections || {},
+      publicDisplayName: base.publicDisplayName || "",
+      heroTitle: base.heroTitle || "",
+      pageLayout: base.pageLayout || emptyPageLayout(),
+      masterPlan: base.masterPlan || emptyMasterPlan(),
+      unitConfigs:
+        base.unitConfigs && base.unitConfigs.length > 0
+          ? base.unitConfigs.map((unit) => {
+              const row = normalizeUnitConfigRow(unit);
+              return {
+                ...row,
+                size: buildLegacySizeField(row.superBuiltUp, row.carpetArea, row.size),
+              };
+            })
+          : [],
+    };
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -508,21 +694,80 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
     }
 
     try {
-      // Make sure unitConfigs is included
-      const g = Array.isArray(formData.gallery) ? formData.gallery : [];
-      const submitData = {
-        ...formData,
-        gallery: g,
-        galleryAlts: alignGalleryAlts(g, formData.galleryAlts),
-        unitConfigs: formData.unitConfigs && formData.unitConfigs.length > 0 
-          ? formData.unitConfigs 
-          : [],
-      };
-      
-      await onSubmit(submitData);
+      await onSubmit(buildSubmitData());
       setSuccess("Project saved successfully!");
     } catch (err) {
       setError(getApiErrorMessage(err, "Error saving project"));
+    }
+  };
+
+  const handleSeedLayoutFromLegacy = () => {
+    const blocks = seedProjectPageBlocks(formData);
+    setFormData((prev) => {
+      const layout: ProjectPageLayout = { ...emptyPageLayout(), ...(prev.pageLayout || {}) };
+      return {
+        ...prev,
+        pageLayout: {
+          ...layout,
+          blocks,
+          nav: layout.nav?.length ? layout.nav : DEFAULT_PROJECT_NAV,
+        } as Project["pageLayout"],
+      };
+    });
+    setSuccess("Seeded blocks from the current live page. Review, then Save — Publish to switch the public page to blocks mode.");
+  };
+
+  const handlePublishLayout = async () => {
+    if (!projectId) {
+      setError("Save the project first, then publish the block layout.");
+      return;
+    }
+    setLayoutPublishing(true);
+    setError("");
+    setSuccess("");
+    try {
+      const saved = await publishProjectLayout(projectId);
+      setFormData((prev) => ({
+        ...prev,
+        pageLayout: {
+          ...emptyPageLayout(),
+          ...(prev.pageLayout || {}),
+          ...(saved.pageLayout || {}),
+          mode: "blocks",
+        } as Project["pageLayout"],
+      }));
+      setSuccess("Block layout published — the public page now renders CMS blocks. Save first if you made unsaved edits.");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Failed to publish block layout"));
+    } finally {
+      setLayoutPublishing(false);
+    }
+  };
+
+  const handleRollbackLayout = async () => {
+    if (!projectId) {
+      setError("Save the project first, then manage the block layout.");
+      return;
+    }
+    setLayoutPublishing(true);
+    setError("");
+    setSuccess("");
+    try {
+      const saved = await rollbackProjectLayout(projectId);
+      setFormData((prev) => ({
+        ...prev,
+        pageLayout: {
+          ...emptyPageLayout(),
+          ...(prev.pageLayout || {}),
+          ...(saved.pageLayout || {}),
+          mode: "legacy",
+        } as Project["pageLayout"],
+      }));
+      setSuccess("Rolled back to legacy sections. Saved blocks are kept — publish again anytime.");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Failed to roll back block layout"));
+    } finally {
+      setLayoutPublishing(false);
     }
   };
 
@@ -706,18 +951,275 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
     }
   };
 
+  const replaceImportedSection = <
+    T extends { title?: string; lead?: string; body?: string; intro?: string },
+  >(
+    prev: T | undefined,
+    imported: T | undefined,
+  ): T => {
+    if (!imported) return (prev || {}) as T;
+    const next: T = { ...(prev || {}) } as T;
+    (["title", "lead", "body", "intro"] as const).forEach((key) => {
+      if (Object.prototype.hasOwnProperty.call(imported, key)) {
+        next[key] = imported[key];
+      }
+    });
+    return next;
+  };
+
+  const mergeGoogleDocImport = (imported: GoogleDocWriteupImport): string[] => {
+    const filled: string[] = [];
+    const section = imported.detailSections || {};
+    const addonFaqCount = imported.faqAddonCount ?? imported.faqs?.length ?? 0;
+
+    const hasText = (v?: string) => Boolean(String(v || "").trim());
+    const setIf = (label: string, ok: boolean) => {
+      if (ok) filled.push(label);
+    };
+
+    setIf("Name", hasText(imported.name));
+    setIf("Slug", hasText(imported.slug) && !initialData?.slug?.trim());
+    setIf("Developer", hasText(imported.developer) || hasText(imported.builder));
+    setIf("Location", hasText(imported.location));
+    setIf("Area", hasText(imported.area));
+    setIf("Type", hasText(imported.type));
+    setIf("Status", hasText(imported.status));
+    setIf("Price range", hasText(imported.priceRange) || hasText(imported.price));
+    setIf("Price/sqft", hasText(imported.pricePerSqft));
+    setIf("Sizes", hasText(imported.sizes));
+    setIf("Units", hasText(imported.units));
+    setIf("Possession", hasText(imported.possession));
+    setIf("RERA", hasText(imported.rera));
+    setIf("Hero title", hasText(imported.heroTitle));
+    setIf("Display name", hasText(imported.publicDisplayName));
+    setIf("SEO title", hasText(imported.seoTitle));
+    setIf("SEO description", hasText(imported.seoDescription));
+    setIf("SEO keywords", Boolean(imported.seoKeywords?.length));
+    setIf("Description", hasText(imported.description));
+    setIf("Amenity chips", Boolean(imported.amenities?.length));
+    setIf(
+      `Unit cards (${imported.unitConfigs?.length || 0})`,
+      Boolean(imported.unitConfigs?.length),
+    );
+    setIf("About section", Boolean(section.about?.title || section.about?.lead || section.about?.body));
+    setIf(
+      "Floor plans section",
+      Boolean(section.unitConfiguration?.title || section.unitConfiguration?.body),
+    );
+    setIf("Location section", Boolean(section.location?.title || section.location?.body));
+    setIf("Amenities section", Boolean(section.amenities?.title || section.amenities?.body));
+    setIf("Developer section", Boolean(section.developer?.title || section.developer?.body));
+    setIf("FAQ intro", Boolean(section.faq?.intro));
+    setIf("Expert opinion", Boolean(section.expertOpinion?.title || section.expertOpinion?.body));
+
+    const existingFaqCount = normalizeFaqInputs(formData.faqs).length;
+    const totalFaqs =
+      imported.mergedFaqs?.length ??
+      normalizeFaqInputs(mergeProjectFaqsForImport(formData, imported.faqs || [])).length;
+    filled.push(
+      `FAQs (${totalFaqs} total: ${existingFaqCount} kept + standards filled in + ${addonFaqCount} from doc)`,
+    );
+
+    setFormData((prev) => {
+      const next: Project = { ...prev };
+      if (hasText(imported.name)) next.name = imported.name!.trim();
+      if (hasText(imported.slug) && !initialData?.slug?.trim()) next.slug = imported.slug!.trim();
+      if (hasText(imported.developer) || hasText(imported.builder)) {
+        const dev = (imported.developer || imported.builder || "").trim();
+        next.developer = dev;
+        next.builder = dev;
+      }
+      if (hasText(imported.location)) next.location = imported.location!.trim();
+      if (hasText(imported.area)) next.area = imported.area!.trim();
+      if (hasText(imported.type)) next.type = imported.type!.trim();
+      if (hasText(imported.status)) next.status = imported.status!.trim();
+      if (hasText(imported.priceRange) || hasText(imported.price)) {
+        const price = (imported.priceRange || imported.price || "").trim();
+        next.priceRange = price;
+        next.price = price;
+      }
+      if (hasText(imported.pricePerSqft)) next.pricePerSqft = imported.pricePerSqft!.trim();
+      if (hasText(imported.sizes)) next.sizes = imported.sizes!.trim();
+      if (hasText(imported.units)) next.units = imported.units!.trim();
+      if (hasText(imported.possession)) next.possession = imported.possession!.trim();
+      if (hasText(imported.rera)) next.rera = imported.rera!.trim();
+      if (hasText(imported.heroTitle)) next.heroTitle = imported.heroTitle!.trim();
+      if (hasText(imported.publicDisplayName)) next.publicDisplayName = imported.publicDisplayName!.trim();
+      if (hasText(imported.seoTitle)) next.seoTitle = imported.seoTitle!.trim();
+      if (hasText(imported.seoDescription)) next.seoDescription = imported.seoDescription!.trim();
+      if (imported.seoKeywords?.length) next.seoKeywords = imported.seoKeywords;
+      if (hasText(imported.description)) next.description = imported.description!.trim();
+      if (imported.amenities?.length) next.amenities = imported.amenities;
+      if (imported.unitConfigs?.length) {
+        next.unitConfigs = imported.unitConfigs.map((c) => ({
+          type: c.type || "",
+          size: c.size || "",
+          price: c.price || "",
+        }));
+      }
+
+      const prevSections = prev.detailSections || {};
+      next.detailSections = {
+        ...prevSections,
+        about: replaceImportedSection(prevSections.about, section.about),
+        unitConfiguration: replaceImportedSection(prevSections.unitConfiguration, section.unitConfiguration),
+        location: replaceImportedSection(prevSections.location, section.location),
+        amenities: replaceImportedSection(prevSections.amenities, section.amenities),
+        developer: replaceImportedSection(prevSections.developer, section.developer),
+        faq: replaceImportedSection(prevSections.faq, section.faq),
+        expertOpinion: replaceImportedSection(prevSections.expertOpinion, section.expertOpinion),
+      };
+
+      const mergedProject: Project = { ...next };
+      const mergedFaqs = imported.mergedFaqs?.length
+        ? normalizeFaqInputs(imported.mergedFaqs)
+        : normalizeFaqInputs(mergeProjectFaqsForImport(mergedProject, imported.faqs || []));
+      next.faqs = mergedFaqs;
+
+      return next;
+    });
+
+    return filled;
+  };
+
+  const runWriteupImport = async (input: { url?: string; file?: File }) => {
+    setImportingWriteup(true);
+    setError("");
+    setSuccess("");
+    try {
+      const imported = await importProjectWriteup({
+        url: input.url,
+        file: input.file,
+        project: formData,
+      });
+      const filled = mergeGoogleDocImport(imported);
+      const meta = imported._meta;
+      const warnParts = (meta?.warnings || []).filter(Boolean);
+      const aiNote = meta?.aiUsed
+        ? "Claude filled listing fields, amenity chips, and unit pricing cards when found in the doc."
+        : "Claude was not used — template parser filled SEO/sections only.";
+      const stillManual = "Still add cover, gallery, and map if needed — then Save.";
+      setSuccess(
+        filled.length > 0
+          ? `Write-up imported: ${filled.join(", ")}. ${aiNote} ${stillManual}${
+              warnParts.length ? ` Notes: ${warnParts.join(" ")}` : ""
+            }`
+          : "Write-up imported but no fields were detected. Use the Propz Google Doc / DOCX write-up template.",
+      );
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Write-up import failed"));
+    } finally {
+      setImportingWriteup(false);
+      if (writeupDocxRef.current) writeupDocxRef.current.value = "";
+    }
+  };
+
+  const handleGoogleDocImport = async () => {
+    const url = googleDocUrl.trim();
+    if (!url) {
+      setError("Paste a Google Docs link, or upload a .docx write-up.");
+      return;
+    }
+    await runWriteupImport({ url });
+  };
+
+  const handleWriteupDocx = async (files: FileList | null) => {
+    const file = files?.[0];
+    if (!file) return;
+    if (
+      !/\.docx$/i.test(file.name) &&
+      file.type !== "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    ) {
+      setError("Please upload a .docx file (Word export of the write-up).");
+      return;
+    }
+    setGoogleDocUrl("");
+    await runWriteupImport({ file });
+  };
+
   return (
     <form onSubmit={handleSubmit} className="space-y-6 max-w-4xl">
+      {/* Write-up import — fills form immediately (no save-first / no brochure required) */}
+      {showSeoFields ? (
+        <div className="rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50 p-5">
+          <div className="flex flex-col gap-4">
+            <div>
+              <h3 className="text-sm font-semibold text-emerald-900">
+                Import write-up (Claude auto-fill)
+              </h3>
+              <p className="text-xs text-emerald-800 mt-1">
+                <strong>Recommended:</strong> upload a .docx (Google Docs → File → Download → Microsoft Word).
+                Claude fills name, pricing, unit cards, amenity chips, SEO, section copy, and FAQs from the Propz
+                write-up — review, add cover/gallery/map, then Save. You do <strong>not</strong> need to save the
+                project first. Google Doc links also work when the API can reach Google; on some hosts the link
+                fails and .docx is more reliable.
+                Writer guide:{" "}
+                <code className="rounded bg-emerald-100 px-1 text-[11px]">docs/PROPZ-PROJECT-CONTENT-GUIDE.md</code>
+                {" · "}
+                <a
+                  href="https://docs.google.com/document/d/1zY9i2HgaA1LzHZd9M0qPyZatyvZid1wz0nkczkjHZrg/edit"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold underline underline-offset-2"
+                >
+                  master template
+                </a>
+                {" "}(File → Make a copy). Share Google Docs as “Anyone with the link can view”.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <input
+                ref={writeupDocxRef}
+                type="file"
+                accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                className="hidden"
+                onChange={(e) => void handleWriteupDocx(e.target.files)}
+              />
+              <Button
+                type="button"
+                className="bg-emerald-700 hover:bg-emerald-800 text-white shrink-0"
+                disabled={importingWriteup}
+                onClick={() => writeupDocxRef.current?.click()}
+              >
+                <Upload className="mr-2 h-4 w-4" />
+                {importingWriteup ? "Importing…" : "Upload .docx write-up"}
+              </Button>
+              <p className="text-[11px] text-emerald-800/80">
+                Primary path for content writers — Propz write-up .docx, not the sales brochure PDF.
+              </p>
+            </div>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <Input
+                value={googleDocUrl}
+                onChange={(e) => setGoogleDocUrl(e.target.value)}
+                placeholder="Or paste Google Docs link: https://docs.google.com/document/d/.../edit"
+                className="bg-white flex-1"
+                disabled={importingWriteup}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void handleGoogleDocImport()}
+                disabled={importingWriteup || !googleDocUrl.trim()}
+                className="border-emerald-400 bg-white text-emerald-900 hover:bg-emerald-100 shrink-0"
+              >
+                {importingWriteup ? "Importing…" : "Import from Google Doc"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {/* Brochure Auto-Extract */}
       <div className="rounded-xl border-2 border-dashed border-blue-300 bg-blue-50 p-5">
         <div className="flex flex-col md:flex-row md:items-center gap-4">
           <div className="flex-1">
             <h3 className="text-sm font-semibold text-blue-900">
-              Auto-fill from Brochure (PDF / Image)
+              Auto-fill basics from Brochure (PDF / Image)
             </h3>
             <p className="text-xs text-blue-700 mt-1">
-              Upload your project brochure — Claude reads it and fills all fields automatically:
-              name, price, amenities, unit configs, and more.
+              Optional: Claude reads a sales brochure for name, price, amenities, unit configs.
+              Prefer the write-up import above for full page copy — brochure is not required first.
             </p>
           </div>
           <div>
@@ -768,780 +1270,1075 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Project Name */}
-        <div>
-          <label className="block text-sm font-medium mb-2">
-            Project Name *
-          </label>
-          <Input
-            type="text"
-            name="name"
-            value={formData.name}
-            onChange={handleChange}
-            placeholder="e.g., DSR EVOQ"
-            required
-          />
-        </div>
+      <ProjectCompletenessMeter formData={formData} />
 
-        {/* Developer */}
-        <div>
-          <label className="block text-sm font-medium mb-2">Developer *</label>
-          <Input
-            type="text"
-            name="developer"
-            value={formData.developer}
-            onChange={handleChange}
-            placeholder="e.g., DSR Group"
-            required
-          />
-        </div>
-
-        {showSeoFields ? (
+      <AdminSectionShell
+        step={1}
+        id="admin-section-hero"
+        title="Hero & gallery"
+        description="Top of the live project page — carousel, title band, and CTAs. Upload images or choose from Media Library."
+      >
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
           <div>
-            <label className="block text-sm font-medium mb-2">Assigned Developer</label>
-            <Select
-              value={String(formData.developerId || "") || "unassigned"}
-              onValueChange={(value) =>
-                handleSelectChange("developerId", value === "unassigned" ? "" : value)
-              }
-            >
-              <SelectTrigger>
-                <SelectValue placeholder="Select a developer" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="unassigned">Unassigned</SelectItem>
-                {developerOptions.map((item) => (
-                  <SelectItem key={item._id} value={item._id}>
-                    {item.name} (@{item.username})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        ) : null}
-
-        {/* Location */}
-        <div>
-          <label className="block text-sm font-medium mb-2">Location *</label>
-          <Input
-            type="text"
-            name="location"
-            value={formData.location}
-            onChange={handleChange}
-            placeholder="e.g., Whitefield, Bangalore"
-            required
-          />
-        </div>
-
-        {/* Location Link */}
-        <div>
-          <label className="block text-sm font-medium mb-2">Google Maps Link</label>
-          <div className="flex gap-2">
+            <label className="mb-2 block text-sm font-medium">Project name *</label>
             <Input
-              type="url"
-              name="locationLink"
-              value={formData.locationLink || ""}
-              onChange={(e) => applyMapLinkSuggestion(e.target.value)}
-              placeholder="Paste Google Maps link"
-            />
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => applyMapLinkSuggestion(formData.locationLink || "")}
-            >
-              Use Link
-            </Button>
-          </div>
-          <p className="mt-1 text-xs text-gray-500">
-            Paste a Google Maps URL and we auto-fill Location + Area (you can still edit manually).
-          </p>
-        </div>
-
-        {/* Area */}
-        <div>
-          <label className="block text-sm font-medium mb-2">Area *</label>
-          <Input
-            type="text"
-            name="area"
-            value={formData.area}
-            onChange={handleChange}
-            placeholder="e.g., Whitefield"
-            required
-          />
-        </div>
-
-        {/* Type */}
-        <div>
-          <label className="block text-sm font-medium mb-2">Type *</label>
-          <Select value={formData.type} onValueChange={(value) => handleSelectChange("type", value)}>
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="apartment">Apartment</SelectItem>
-              <SelectItem value="villa">Villa</SelectItem>
-              <SelectItem value="plot">Plot</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-
-        {/* Status */}
-        <div>
-          <label className="block text-sm font-medium mb-2">Status *</label>
-          <Select value={formData.status} onValueChange={(value) => handleSelectChange("status", value)}>
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="Ready to Move">Ready to Move</SelectItem>
-              <SelectItem value="Under Construction">Under Construction</SelectItem>
-              <SelectItem value="New Launch">New Launch</SelectItem>
-              <SelectItem value="Upcoming">Upcoming</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-
-        {/* Approval Status */}
-        {showSeoFields ? (
-          <div>
-            <label className="block text-sm font-medium mb-2">Approval Status</label>
-            <Select
-              value={String(formData.approvalStatus || "draft")}
-              onValueChange={(value) =>
-                handleSelectChange("approvalStatus", value as "draft" | "approved" | "rejected")
-              }
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="draft">Draft</SelectItem>
-                <SelectItem value="approved">Approved</SelectItem>
-                <SelectItem value="rejected">Rejected</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        ) : null}
-
-        {/* Price Range */}
-        <div>
-          <label className="block text-sm font-medium mb-2">Price Range *</label>
-          <Input
-            type="text"
-            name="priceRange"
-            value={formData.priceRange}
-            onChange={handleChange}
-            placeholder="e.g., ₹1.23 Cr"
-            required
-          />
-        </div>
-
-        {/* Price Per SqFt */}
-        <div>
-          <label className="block text-sm font-medium mb-2">Price Per Sq.ft *</label>
-          <Input
-            type="text"
-            name="pricePerSqft"
-            value={formData.pricePerSqft}
-            onChange={handleChange}
-            placeholder="e.g., ₹8,500/sq.ft"
-            required
-          />
-        </div>
-
-        {/* Sizes */}
-        <div>
-          <label className="block text-sm font-medium mb-2">Sizes *</label>
-          <Input
-            type="text"
-            name="sizes"
-            value={formData.sizes}
-            onChange={handleChange}
-            placeholder="e.g., 2, 3, 4 BHK"
-            required
-          />
-        </div>
-
-        {/* Units */}
-        <div>
-          <label className="block text-sm font-medium mb-2">Units *</label>
-          <Input
-            type="text"
-            name="units"
-            value={formData.units}
-            onChange={handleChange}
-            placeholder="e.g., 700+ units"
-            required
-          />
-        </div>
-
-        {/* Possession */}
-        <div>
-          <label className="block text-sm font-medium mb-2">Possession *</label>
-          <Input
-            type="text"
-            name="possession"
-            value={formData.possession}
-            onChange={handleChange}
-            placeholder="e.g., 2028"
-            required
-          />
-        </div>
-
-        {/* RERA */}
-        <div>
-          <label className="block text-sm font-medium mb-2">RERA *</label>
-          <Input
-            type="text"
-            name="rera"
-            value={formData.rera}
-            onChange={handleChange}
-            placeholder="RERA Registration Number"
-            required
-          />
-        </div>
-
-        {/* Phone */}
-        <div>
-          <label className="block text-sm font-medium mb-2">Phone</label>
-          <Input
-            type="text"
-            name="phone"
-            value={formData.phone}
-            onChange={handleChange}
-            placeholder="Contact phone number"
-          />
-        </div>
-
-        {/* WhatsApp */}
-        <div>
-          <label className="block text-sm font-medium mb-2">WhatsApp</label>
-          <Input
-            type="text"
-            name="whatsapp"
-            value={formData.whatsapp}
-            onChange={handleChange}
-            placeholder="WhatsApp number"
-          />
-        </div>
-
-        {/* 360 Image URL */}
-        <div>
-          <label className="block text-sm font-medium mb-2">360 Image URL</label>
-          <div className="flex gap-2 items-center">
-            <Input
-              type="url"
-              name="virtualTour"
-              value={formData.virtualTour || ""}
+              type="text"
+              name="name"
+              value={formData.name}
               onChange={handleChange}
-              placeholder="https://your-domain.com/uploads/project-360.jpg or upload below"
-              className="flex-1"
+              placeholder="e.g., DSR EVOQ"
+              required
             />
-            <input
-              ref={virtualTourFileRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={handleVirtualTourUpload}
-            />
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => virtualTourFileRef.current?.click()}
-              disabled={uploadingVirtualTour}
-              className="shrink-0"
-            >
-              {uploadingVirtualTour ? "Uploading…" : "Upload File"}
-            </Button>
           </div>
-          <p className="text-xs text-gray-500 mt-1">Use the uploaded 360 image URL (no third-party embed links).</p>
-          {formData.virtualTour && (
-            <img
-              src={formData.virtualTour}
-              alt={`${formData.name || "Project"} 360 preview`}
-              className="mt-2 h-28 w-full rounded object-cover border"
+          <div>
+            <label className="mb-2 block text-sm font-medium">Slug / URL</label>
+            <Input
+              type="text"
+              name="slug"
+              value={(formData.slug || "").trim()}
+              onChange={handleChange}
+              placeholder="e.g. isha-hilife"
             />
-          )}
-        </div>
-
-        {/* Brochure PDF URL / Upload */}
-        <div>
-          <label className="block text-sm font-medium mb-2">Brochure</label>
-          <div className="flex gap-2 items-center">
-            {showSeoFields ? (
-              <Input
-                type="url"
-                name="brochureUrl"
-                value={formData.brochureUrl || ""}
-                onChange={handleChange}
-                placeholder="https://example.com/brochure.pdf"
-              />
-            ) : (
-              <div className="flex-1 rounded-md border border-input bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
-                {formData.brochureUrl ? "Brochure uploaded" : "Upload brochure file"}
-              </div>
-            )}
-            <input
-              ref={brochureAssetRef}
-              type="file"
-              accept=".pdf,.jpg,.jpeg,.png,.webp"
-              className="hidden"
-              onChange={handleBrochureAssetUpload}
-            />
-            <Button type="button" variant="outline" onClick={() => brochureAssetRef.current?.click()} disabled={uploadingBrochureAsset}>
-              {uploadingBrochureAsset ? "Uploading..." : "Upload"}
-            </Button>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              URL: <span className="font-mono">/projects/.../{(formData.slug || "slug")}</span>
+            </p>
           </div>
-          <p className="text-xs text-gray-500 mt-1">
-            {showSeoFields ? "Publicly accessible PDF link for download" : "Upload brochure directly (no URL needed)."}
-          </p>
-          {!showSeoFields && formData.brochureUrl ? (
-            <a
-              href={formData.brochureUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="mt-1 inline-block text-xs text-primary underline underline-offset-2"
-            >
-              View uploaded brochure
-            </a>
-          ) : null}
         </div>
 
         <div>
-          <label className="block text-sm font-medium mb-2">Cost Sheet URL</label>
-          <div className="flex gap-2 items-center">
-            {showSeoFields ? (
-              <Input
-                type="url"
-                name="costSheetUrl"
-                value={formData.costSheetUrl || ""}
-                onChange={handleChange}
-                placeholder="https://example.com/cost-sheet.pdf"
-              />
-            ) : (
-              <div className="flex-1 rounded-md border border-input bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
-                {formData.costSheetUrl ? "Cost sheet uploaded" : "Upload cost sheet file"}
-              </div>
-            )}
-            <input
-              ref={costSheetAssetRef}
-              type="file"
-              accept=".pdf,.jpg,.jpeg,.png,.webp"
-              className="hidden"
-              onChange={handleCostSheetUpload}
-            />
-            <Button type="button" variant="outline" onClick={() => costSheetAssetRef.current?.click()} disabled={uploadingCostSheetAsset}>
-              {uploadingCostSheetAsset ? "Uploading..." : "Upload"}
-            </Button>
-          </div>
-          <p className="text-xs text-gray-500 mt-1">
-            {showSeoFields ? "Attach cost sheet PDF/image for admin review." : "Upload cost sheet directly (no URL needed)."}
-          </p>
-          {!showSeoFields && formData.costSheetUrl ? (
-            <a
-              href={formData.costSheetUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="mt-1 inline-block text-xs text-primary underline underline-offset-2"
-            >
-              View uploaded cost sheet
-            </a>
-          ) : null}
+          <label className="mb-2 block text-sm font-medium">Hero title (banner H1)</label>
+          <Textarea
+            name="heroTitle"
+            value={formData.heroTitle || ""}
+            onChange={handleChange}
+            rows={2}
+            placeholder="Long SEO-style H1 under the gallery (optional — defaults to project name)"
+            className="text-sm leading-relaxed"
+          />
         </div>
 
-        {/* Cover Image */}
         <div className="md:col-span-2">
-          <label className="block text-sm font-medium mb-2">Cover Image *</label>
-          <div className="flex gap-2 items-center">
+          <label className="mb-2 block text-sm font-medium">Cover image *</label>
+          <div className="flex flex-wrap items-center gap-2">
             <Input
               type="url"
               name="image"
               value={formData.image}
               onChange={handleChange}
-              placeholder="https://example.com/image.jpg or upload below"
+              placeholder="https://… or upload / Media Library"
               required
-              className="flex-1"
+              className="min-w-[200px] flex-1"
             />
             <input
               ref={coverFileRef}
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp,image/gif"
               className="hidden"
-              onChange={handleCoverUpload}
+              onChange={(e) => void handleDirectImageUpload(e.target.files, "cover")}
             />
             <Button
               type="button"
               variant="outline"
+              className="gap-2"
+              disabled={directUploading === "cover"}
               onClick={() => coverFileRef.current?.click()}
-              disabled={uploadingCover}
-              className="shrink-0"
             >
-              {uploadingCover ? "Uploading…" : "Upload File"}
+              {directUploading === "cover" ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Upload className="h-4 w-4" />
+              )}
+              Upload
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="gap-2"
+              onClick={() => setMediaPicker({ kind: "cover" })}
+            >
+              <FolderOpen className="h-4 w-4" /> Media Library
             </Button>
           </div>
-          {formData.image && (
-            <img src={formData.image} alt={formData.imageAlt || formData.name || "preview"} className="mt-2 h-28 w-auto rounded object-cover border" />
-          )}
+          {formData.image ? (
+            <img src={formData.image} alt={formData.imageAlt || formData.name || "preview"} className="mt-2 h-28 w-auto rounded border object-cover" />
+          ) : null}
           <div className="mt-2">
-            <label className="block text-xs font-medium text-gray-600 mb-1">
-              Image alt text <span className="text-gray-400">(SEO — below this cover image only)</span>
-            </label>
-            <Input
-              type="text"
-              name="imageAlt"
-              value={formData.imageAlt || ""}
-              onChange={handleChange}
-              placeholder="e.g. 3 BHK apartment exterior view at Whitefield Bangalore"
-              maxLength={200}
-            />
-            <p className="text-[11px] text-gray-500 mt-1">
-              {(formData.imageAlt || "").length}/200 · Aim for a clear, specific description (often ~80–125 characters).
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Description */}
-      <div>
-        <label className="block text-sm font-medium mb-2">Description *</label>
-        <Textarea
-          name="description"
-          value={formData.description}
-          onChange={handleChange}
-          placeholder="Project description"
-          rows={4}
-          required
-        />
-      </div>
-
-      {/* SEO Metadata — brochure upload fills these in the same AI pass; use Auto Fill only to regenerate from current form */}
-      {showSeoFields ? (
-      <div className="grid grid-cols-1 gap-4 border border-gray-200 rounded-lg p-4 bg-gray-50">
-        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-semibold">SEO & search preview</h3>
-            <p className="text-xs text-gray-500 mt-0.5">
-              Brochure upload can fill these automatically, or use “Auto Fill SEO”. Each gallery image has its own alt field below that image.
-            </p>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">Cover image alt (SEO)</label>
+            <Input type="text" name="imageAlt" value={formData.imageAlt || ""} onChange={handleChange} placeholder="Describe the hero photo" maxLength={200} />
           </div>
         </div>
 
-        {(() => {
-          const gallery = Array.isArray(formData.gallery) ? formData.gallery : [];
-          const alts = alignGalleryAlts(gallery, formData.galleryAlts);
-          const missingCoverAlt = Boolean((formData.image || "").trim()) && !(formData.imageAlt || "").trim();
-          const missingGalleryAltIdx = gallery
-            .map((url, i) => (!(alts[i] || "").trim() ? i + 1 : null))
-            .filter((x): x is number => x != null);
-          if (!missingCoverAlt && missingGalleryAltIdx.length === 0) return null;
-          return (
-            <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              <span className="font-medium">Image SEO:</span>{" "}
-              {missingCoverAlt ? "Add alt text under the cover image. " : ""}
-              {missingGalleryAltIdx.length > 0
-                ? `Gallery image(s) #${missingGalleryAltIdx.join(", ")} need alt text (fields are below each thumbnail).`
-                : null}
-            </div>
-          );
-        })()}
-
-        <div className="rounded-lg border border-gray-200 bg-white p-3 shadow-sm">
-          <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-500 mb-2">Search result preview</p>
-          <p className="text-sm text-blue-700 truncate">
-            {(formData.seoTitle || formData.name || "Project title").slice(0, 70)}
-            {(formData.seoTitle || formData.name || "").length > 70 ? "…" : ""}
-          </p>
-          <p className="text-xs text-emerald-800 truncate mt-0.5">
-            {(formData.name || "yoursite").toLowerCase().replace(/\s+/g, "")}.com › projects › …
-          </p>
-          <p className="text-xs text-gray-600 line-clamp-2 mt-1">
-            {(formData.seoDescription || formData.description || "Meta description will appear here.").slice(0, 160)}
-            {((formData.seoDescription || formData.description || "").length > 160 ? "…" : "")}
-          </p>
-        </div>
-
         <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">SEO title</label>
-          <Input
-            type="text"
-            name="seoTitle"
-            value={formData.seoTitle || ""}
-            onChange={handleChange}
-            placeholder="Up to ~60 characters"
-            maxLength={200}
-          />
-          <p className="text-[11px] text-gray-500 mt-1">
-            {(formData.seoTitle || "").length} chars · Target roughly 50–60 for Google title display.
-          </p>
-        </div>
-        <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">SEO description</label>
-          <Textarea
-            name="seoDescription"
-            value={formData.seoDescription || ""}
-            onChange={handleChange}
-            placeholder="140-160 characters meta description"
-            rows={3}
-            maxLength={320}
-          />
-          <p className="text-[11px] text-gray-500 mt-1">
-            {(formData.seoDescription || "").length} chars · Target roughly 140–160 for the snippet.
-          </p>
-        </div>
-        <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">SEO Keywords (comma separated)</label>
-          <Input
-            type="text"
-            value={(formData.seoKeywords || []).join(", ")}
-            onChange={(e) => handleArrayChange("seoKeywords", e.target.value)}
-            placeholder="whitefield apartments, luxury flats bangalore, ..."
-          />
-        </div>
-
-        {/* Favicon */}
-        <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">
-            Project Favicon
-            <span className="ml-1 font-normal text-gray-400">(shown in browser tab when viewing this project)</span>
-          </label>
-          <div className="flex items-center gap-3">
-            {formData.favicon ? (
-              <div className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2">
-                <img src={formData.favicon} alt="favicon preview" className="h-6 w-6 object-contain" />
-                <span className="text-xs text-gray-500 max-w-[160px] truncate">{formData.favicon.split("/").pop()}</span>
-                <button
-                  type="button"
-                  onClick={() => setFormData((prev) => ({ ...prev, favicon: "" }))}
-                  className="ml-1 text-gray-400 hover:text-red-500 text-xs"
-                >
-                  ✕
-                </button>
-              </div>
-            ) : (
-              <span className="text-xs text-gray-400">No favicon set — default site favicon will be used</span>
-            )}
+          <label className="mb-2 block text-sm font-medium">Gallery images</label>
+          <div className="mb-2 flex flex-wrap items-center gap-2">
             <input
-              ref={faviconFileRef}
+              ref={galleryFileRef}
               type="file"
-              accept="image/png,image/x-icon,image/svg+xml,image/jpeg,image/webp"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              multiple
               className="hidden"
-              onChange={handleFaviconUpload}
+              onChange={(e) => void handleDirectImageUpload(e.target.files, "gallery")}
             />
-            <button
+            <Button
               type="button"
-              disabled={uploadingFavicon}
-              onClick={() => faviconFileRef.current?.click()}
-              className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              variant="outline"
+              className="gap-2"
+              disabled={directUploading === "gallery"}
+              onClick={() => galleryFileRef.current?.click()}
             >
-              {uploadingFavicon ? "Uploading…" : formData.favicon ? "Change" : "Upload"}
-            </button>
+              {directUploading === "gallery" ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Upload className="h-4 w-4" />
+              )}
+              Upload images
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="gap-2"
+              onClick={() => setMediaPicker({ kind: "gallery" })}
+            >
+              <FolderOpen className="h-4 w-4" /> Media Library
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="gap-2"
+              onClick={() => setGalleryPickerOpen(true)}
+            >
+              <FolderOpen className="h-4 w-4" /> Bulk add from library
+            </Button>
+            <span className="text-xs text-muted-foreground">Shown in hero mosaic + lightbox</span>
           </div>
-          <p className="mt-1 text-[11px] text-gray-400">
-            Recommended: 32×32 or 64×64 PNG or ICO file. Square images work best.
-          </p>
-        </div>
-      </div>
-      ) : null}
-
-      {/* Amenities */}
-      <div>
-        <label className="block text-sm font-medium mb-2">
-          Amenities <span className="text-gray-500">(comma separated)</span>
-        </label>
-        <Textarea
-          value={
-            Array.isArray(formData.amenities)
-              ? formData.amenities.join(", ")
-              : typeof formData.amenities === "string"
-              ? formData.amenities
-              : ""
-          }
-          onChange={(e) => handleArrayChange("amenities", e.target.value)}
-          placeholder="Swimming Pool, Gym, Yoga Studio, Clubhouse, etc."
-          rows={3}
-          className="font-normal"
-        />
-        <p className="text-xs text-gray-500 mt-1">
-          Enter each amenity separated by a comma
-        </p>
-      </div>
-
-      {/* Gallery */}
-      <div>
-        <label className="block text-sm font-medium mb-2">
-          Gallery Images
-        </label>
-        {/* File upload */}
-        <div className="flex gap-2 items-center mb-2">
-          <input
-            ref={galleryFileRef}
-            type="file"
-            accept="image/*"
-            multiple
-            className="hidden"
-            onChange={handleGalleryUpload}
-          />
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => galleryFileRef.current?.click()}
-            disabled={uploadingGallery}
-          >
-            {uploadingGallery ? "Uploading…" : "Upload Gallery Images"}
-          </Button>
-          <span className="text-xs text-gray-500">Select multiple files at once</span>
-        </div>
-        {/* Per-image preview + alt directly under each thumbnail */}
-        {Array.isArray(formData.gallery) && formData.gallery.length > 0 && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-3">
-            {formData.gallery.map((url, i) => (
-              <div
-                key={`gallery-${i}-${url.slice(-24)}`}
-                className="rounded-lg border border-gray-200 bg-white p-3 shadow-sm space-y-2"
-              >
-                <div className="relative group inline-block max-w-full">
-                  <img
-                    src={url}
-                    alt={(alignGalleryAlts(formData.gallery, formData.galleryAlts)[i] || "").trim() || `Gallery image ${i + 1}`}
-                    className="h-32 w-full max-w-xs object-cover rounded border"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setFormData((prev) => {
-                        const g = (prev.gallery as string[]).filter((_, idx) => idx !== i);
-                        const a = (prev.galleryAlts || []).filter((_, idx) => idx !== i);
-                        return { ...prev, gallery: g, galleryAlts: alignGalleryAlts(g, a) };
-                      })
-                    }
-                    className="absolute top-1 right-1 bg-red-600 text-white rounded-full w-7 h-7 text-xs flex items-center justify-center opacity-90 hover:opacity-100 shadow"
-                    aria-label={`Remove gallery image ${i + 1}`}
-                  >
-                    ✕
-                  </button>
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-gray-600 mb-1">
-                    Alt text (SEO) — image {i + 1}
-                  </label>
+          {Array.isArray(formData.gallery) && formData.gallery.length > 0 ? (
+            <div className="mb-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {formData.gallery.map((url, i) => (
+                <div key={`gallery-${i}-${url.slice(-24)}`} className="space-y-2 rounded-lg border bg-background p-3">
+                  <div className="relative inline-block max-w-full">
+                    <img src={url} alt="" className="h-28 w-full max-w-xs rounded border object-cover" />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormData((prev) => {
+                          const g = (prev.gallery as string[]).filter((_, idx) => idx !== i);
+                          const a = (prev.galleryAlts || []).filter((_, idx) => idx !== i);
+                          return { ...prev, gallery: g, galleryAlts: alignGalleryAlts(g, a) };
+                        })
+                      }
+                      className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-red-600 text-xs text-white"
+                      aria-label={`Remove gallery image ${i + 1}`}
+                    >
+                      ✕
+                    </button>
+                  </div>
                   <Input
                     type="text"
-                    value={(alignGalleryAlts(formData.gallery, formData.galleryAlts)[i] || "")}
+                    value={alignGalleryAlts(formData.gallery, formData.galleryAlts)[i] || ""}
                     onChange={(e) => updateGalleryAltAt(i, e.target.value)}
-                    placeholder="Describe this photo only (e.g. clubhouse pool at dusk)"
+                    placeholder={`Alt text — image ${i + 1}`}
                     maxLength={200}
                   />
-                  <p className="text-[10px] text-gray-400 mt-0.5">
-                    {(alignGalleryAlts(formData.gallery, formData.galleryAlts)[i] || "").length}/200
-                  </p>
                 </div>
-              </div>
-            ))}
-          </div>
-        )}
-        {/* URL fallback */}
-        <Textarea
-          value={
-            Array.isArray(formData.gallery)
-              ? formData.gallery.join(", ")
-              : typeof formData.gallery === "string"
-              ? formData.gallery
-              : ""
-          }
-          onChange={(e) => handleArrayChange("gallery", e.target.value)}
-          placeholder="Or paste image URLs separated by commas (then set each alt under its thumbnail above)"
-          rows={2}
-          className="font-normal"
-        />
-        <p className="text-xs text-gray-500 mt-1">
-          Pasting URLs updates the list order; alt fields above stay aligned by position. New slots start with empty alt until you fill them.
-        </p>
-      </div>
-
-      {/* Unit Configurations */}
-      <div>
-        <div className="flex justify-between items-center mb-3">
-          <label className="block text-sm font-medium">
-            Unit Configurations <span className="text-gray-500">(optional)</span>
-          </label>
-          <button
-            type="button"
-            onClick={handleAddUnitConfig}
-            className="text-sm bg-green-600 hover:bg-green-700 text-white px-3 py-1 rounded"
-          >
-            + Add Unit
-          </button>
+              ))}
+            </div>
+          ) : null}
+          <Textarea
+            value={Array.isArray(formData.gallery) ? formData.gallery.join(", ") : ""}
+            onChange={(e) => handleArrayChange("gallery", e.target.value)}
+            placeholder="Or paste image URLs separated by commas"
+            rows={2}
+          />
         </div>
 
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+          <div>
+            <label className="mb-2 block text-sm font-medium">Location *</label>
+            <Input type="text" name="location" value={formData.location} onChange={handleChange} placeholder="Whitefield, Bangalore" required />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-medium">Area *</label>
+            <Input type="text" name="area" value={formData.area} onChange={handleChange} placeholder="Whitefield" required />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-medium">Google Maps link</label>
+            <div className="flex gap-2">
+              <Input type="url" name="locationLink" value={formData.locationLink || ""} onChange={(e) => applyMapLinkSuggestion(e.target.value)} placeholder="Paste Maps URL" />
+              <Button type="button" variant="outline" onClick={() => applyMapLinkSuggestion(formData.locationLink || "")}>Use</Button>
+            </div>
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-medium">Developer *</label>
+            <Input type="text" name="developer" value={formData.developer} onChange={handleChange} placeholder="DSR Group" required />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-medium">Type</label>
+            <Select value={formData.type} onValueChange={(v) => handleSelectChange("type", v)}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="apartment">Apartment</SelectItem>
+                <SelectItem value="villa">Villa</SelectItem>
+                <SelectItem value="plot">Plot</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-medium">Status</label>
+            <Select value={formData.status} onValueChange={(v) => handleSelectChange("status", v)}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="Ready to Move">Ready to Move</SelectItem>
+                <SelectItem value="Under Construction">Under Construction</SelectItem>
+                <SelectItem value="New Launch">New Launch</SelectItem>
+                <SelectItem value="Upcoming">Upcoming</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-medium">Phone</label>
+            <Input type="text" name="phone" value={formData.phone} onChange={handleChange} />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-medium">WhatsApp</label>
+            <Input type="text" name="whatsapp" value={formData.whatsapp} onChange={handleChange} />
+          </div>
+        </div>
+      </AdminSectionShell>
+
+      <AdminSectionShell step={2} id="admin-section-highlights" title="Quick highlights" description="Stats strip directly under the hero on the live page.">
+        <AdminHighlightsEditor
+          project={formData}
+          highlightItems={formData.highlightItems || []}
+          onChange={(highlightItems) => setFormData((prev) => ({ ...prev, highlightItems }))}
+        />
+      </AdminSectionShell>
+
+      <AdminSectionShell
+        step={3}
+        id="admin-section-floor-plans"
+        title="Floor plans, pricing & master plan"
+        description="Unit floor plans + pricing cards, and the site master plan (same block on the live project page)."
+      >
+        <AdminFloorPlansSectionEditor
+          project={formData}
+          title={ds.unitConfiguration?.title || ""}
+          lead={ds.unitConfiguration?.lead || ""}
+          guestMessage={ds.unitConfiguration?.intro || ""}
+          body={ds.unitConfiguration?.body || ""}
+          onTitleChange={(v) => patchDetailSection("unitConfiguration", "title", v)}
+          onLeadChange={(v) => patchDetailSection("unitConfiguration", "lead", v)}
+          onGuestMessageChange={(v) => patchDetailSection("unitConfiguration", "intro", v)}
+          onBodyChange={(v) => patchDetailSection("unitConfiguration", "body", v)}
+        />
+
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2 border-t border-border/60 pt-4">
+          <div>
+            <label className="mb-2 block text-sm font-medium">Price range *</label>
+            <Input type="text" name="priceRange" value={formData.priceRange} onChange={handleChange} required />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-medium">Price per sq.ft *</label>
+            <Input type="text" name="pricePerSqft" value={formData.pricePerSqft} onChange={handleChange} required />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-medium">Sizes *</label>
+            <Input type="text" name="sizes" value={formData.sizes} onChange={handleChange} placeholder="2, 3, 4 BHK" required />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-medium">Units *</label>
+            <Input type="text" name="units" value={formData.units} onChange={handleChange} required />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-medium">Possession *</label>
+            <Input type="text" name="possession" value={formData.possession} onChange={handleChange} required />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-medium">RERA *</label>
+            <Input type="text" name="rera" value={formData.rera} onChange={handleChange} required />
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-border/60 bg-muted/20 p-4">
+          <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-medium text-foreground">Unit cards (floor plan images)</p>
+              <p className="mt-1 text-xs text-muted-foreground">Each row = one card on the live Floor Plans section.</p>
+            </div>
+            <button type="button" onClick={handleAddUnitConfig} className="shrink-0 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90">
+              + Add unit
+            </button>
+          </div>
         {formData.unitConfigs && formData.unitConfigs.length > 0 ? (
-          <div className="space-y-3 border border-gray-200 p-4 rounded bg-gray-50">
+          <div className="space-y-4">
             {formData.unitConfigs.map((config, index) => (
-              <div key={index} className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end border-b pb-3">
-                <div>
-                  <label className="text-xs font-medium text-gray-700 block mb-1">
-                    Type (e.g., 2 BHK)
-                  </label>
-                  <Input
-                    type="text"
-                    value={config.type || ""}
-                    onChange={(e) =>
-                      handleUnitConfigChange(index, "type", e.target.value)
-                    }
-                    placeholder="2 BHK"
-                  />
+              <div
+                key={index}
+                className="rounded-lg border border-gray-200 bg-gray-50/80 p-4"
+              >
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-gray-800">
+                    Unit {index + 1}
+                    {config.type ? ` · ${config.type}` : ""}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveUnitConfig(index)}
+                    className="text-xs font-medium text-red-600 hover:text-red-800"
+                  >
+                    Remove
+                  </button>
                 </div>
-                <div>
-                  <label className="text-xs font-medium text-gray-700 block mb-1">
-                    Size (e.g., 1,200 sq.ft)
-                  </label>
-                  <Input
-                    type="text"
-                    value={config.size || ""}
-                    onChange={(e) =>
-                      handleUnitConfigChange(index, "size", e.target.value)
-                    }
-                    placeholder="1,200 sq.ft"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-medium text-gray-700 block mb-1">
-                    Price
-                  </label>
-                  <div className="flex gap-2">
+
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-gray-700">
+                      Type (e.g. 3.5 BHK)
+                    </label>
+                    <Input
+                      type="text"
+                      value={config.type || ""}
+                      onChange={(e) =>
+                        handleUnitConfigChange(index, "type", e.target.value)
+                      }
+                      placeholder="3.5 BHK"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-gray-700">
+                      Price
+                    </label>
                     <Input
                       type="text"
                       value={config.price || ""}
                       onChange={(e) =>
                         handleUnitConfigChange(index, "price", e.target.value)
                       }
-                      placeholder="₹1.5 Cr"
+                      placeholder="₹1.84 Cr Onwards"
                     />
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveUnitConfig(index)}
-                      className="bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded"
-                    >
-                      Remove
-                    </button>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-gray-700">
+                      Super built-up area (sqft)
+                    </label>
+                    <Input
+                      type="text"
+                      value={config.superBuiltUp || ""}
+                      onChange={(e) =>
+                        handleUnitConfigChange(index, "superBuiltUp", e.target.value)
+                      }
+                      placeholder="2279"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-gray-700">
+                      Carpet area (sqft)
+                    </label>
+                    <Input
+                      type="text"
+                      value={config.carpetArea || ""}
+                      onChange={(e) =>
+                        handleUnitConfigChange(index, "carpetArea", e.target.value)
+                      }
+                      placeholder="1562"
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-4 rounded-lg border border-dashed border-gray-300 bg-white p-3">
+                  <label className="mb-2 block text-xs font-medium text-gray-700">
+                    Floor plan image
+                  </label>
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+                    <div className="relative h-28 w-full shrink-0 overflow-hidden rounded-lg border border-gray-200 bg-gray-100 sm:w-44">
+                      {config.floorPlanUrl ? (
+                        <img
+                          src={config.floorPlanUrl}
+                          alt={
+                            config.floorPlanAlt ||
+                            `${config.type || "Unit"} floor plan preview`
+                          }
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full items-center justify-center text-xs text-gray-400">
+                          No image yet
+                        </div>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="flex flex-wrap gap-2">
+                        <input
+                          ref={(el) => {
+                            floorPlanFileRefs.current[index] = el;
+                          }}
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,image/gif"
+                          className="hidden"
+                          onChange={(e) =>
+                            void handleDirectImageUpload(e.target.files, "floorPlan", index)
+                          }
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="gap-2"
+                          disabled={directUploading === `floorPlan-${index}`}
+                          onClick={() => floorPlanFileRefs.current[index]?.click()}
+                        >
+                          {directUploading === `floorPlan-${index}` ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Upload className="h-4 w-4" />
+                          )}
+                          {config.floorPlanUrl ? "Replace upload" : "Upload"}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="gap-2"
+                          onClick={() => setMediaPicker({ kind: "floorPlan", index })}
+                        >
+                          <FolderOpen className="h-4 w-4" />
+                          Media Library
+                        </Button>
+                        {config.floorPlanUrl ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => clearFloorPlanImage(index)}
+                          >
+                            Remove image
+                          </Button>
+                        ) : null}
+                      </div>
+                      <Input
+                        type="url"
+                        value={config.floorPlanUrl || ""}
+                        onChange={(e) =>
+                          handleUnitConfigChange(index, "floorPlanUrl", e.target.value)
+                        }
+                        placeholder="Or paste image URL (https://…)"
+                        className="text-xs"
+                      />
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-gray-700">
+                          Floor plan alt text
+                        </label>
+                        <Input
+                          type="text"
+                          value={config.floorPlanAlt || ""}
+                          onChange={(e) =>
+                            handleUnitConfigChange(index, "floorPlanAlt", e.target.value)
+                          }
+                          placeholder={
+                            config.type
+                              ? `${config.type} floor plan — ${formData.name || "project"}`
+                              : "e.g. 3 BHK floor plan — Project name"
+                          }
+                          className="text-xs"
+                        />
+                      </div>
+                      <p className="text-[11px] text-gray-500">
+                        Upload a file, choose from Media Library, or paste a URL. Alt text helps SEO and accessibility. Save project after editing.
+                      </p>
+                    </div>
                   </div>
                 </div>
               </div>
             ))}
           </div>
         ) : (
-          <div className="text-center py-4 border border-dashed border-gray-300 rounded text-gray-500">
-            <p>No unit configurations added yet</p>
-            <p className="text-xs mt-1">Click "Add Unit" to add unit configurations</p>
+          <div className="rounded-lg border border-dashed border-gray-300 py-8 text-center text-gray-500">
+            <p className="text-sm">No unit configurations yet</p>
+            <p className="mt-1 text-xs">Add units to power the Floor Plans & Pricing section</p>
           </div>
         )}
-      </div>
+        </div>
+
+        <div
+          id="admin-section-master-plan"
+          className="space-y-3 border-t border-border/60 pt-4"
+        >
+          <MasterPlanEditor
+            value={formData.masterPlan as ProjectMasterPlan}
+            onChange={(masterPlan) =>
+              setFormData((prev) => ({
+                ...prev,
+                masterPlan: masterPlan as Project["masterPlan"],
+              }))
+            }
+          />
+        </div>
+      </AdminSectionShell>
+
+      <AdminSectionShell step={4} id="admin-section-about" title="About" description="Project details section on the live page. Import from Google Doc fills this block.">
+        <AdminProjectAboutEditor
+          project={formData}
+          description={formData.description || ""}
+          aboutTitle={ds.about?.title || ""}
+          aboutLead={ds.about?.lead || ""}
+          aboutBodyExtra={ds.about?.body || ""}
+          onDescriptionChange={(description) => setFormData((prev) => ({ ...prev, description }))}
+          onAboutTitleChange={(v) => patchDetailSection("about", "title", v)}
+          onAboutLeadChange={(v) => patchDetailSection("about", "lead", v)}
+          onAboutBodyExtraChange={(v) => patchDetailSection("about", "body", v)}
+        />
+      </AdminSectionShell>
+
+      <AdminSectionShell step={5} id="admin-section-amenities" title="Amenities" description="Tab icons + section copy. Why Choose cards are auto-generated from amenities.">
+        <div>
+          <label className="mb-2 block text-sm font-medium">Amenity list (comma separated)</label>
+          <Textarea
+            value={Array.isArray(formData.amenities) ? formData.amenities.join(", ") : ""}
+            onChange={(e) => handleArrayChange("amenities", e.target.value)}
+            placeholder="Swimming Pool, Gym, Clubhouse, …"
+            rows={3}
+          />
+        </div>
+        <AdminSectionCopyFields
+          defaults={sectionDefaults.amenities}
+          title={ds.amenities?.title ?? ""}
+          lead={ds.amenities?.lead ?? ""}
+          body={ds.amenities?.body ?? ""}
+          onTitleChange={(v) => patchDetailSection("amenities", "title", v)}
+          onLeadChange={(v) => patchDetailSection("amenities", "lead", v)}
+          onBodyChange={(v) => patchDetailSection("amenities", "body", v)}
+          richLead
+        />
+      </AdminSectionShell>
+
+      <AdminSectionShell step={6} id="admin-section-location" title="Location and Neighbourhood" description="Map + nearby places. Location fields are in Section 1 (Hero).">
+        <AdminSectionCopyFields
+          defaults={sectionDefaults.location}
+          title={ds.location?.title ?? ""}
+          lead={ds.location?.lead ?? ""}
+          body={ds.location?.body ?? ""}
+          onTitleChange={(v) => patchDetailSection("location", "title", v)}
+          onLeadChange={(v) => patchDetailSection("location", "lead", v)}
+          onBodyChange={(v) => patchDetailSection("location", "body", v)}
+          richLead
+          bodyRows={8}
+        />
+        <ProjectLocationCmsFields formData={formData} setFormData={setFormData} />
+      </AdminSectionShell>
+
+      <AdminSectionShell step={7} id="admin-section-videos" title="Videos & Instagram" description="Only shown when at least one URL is set.">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div>
+            <label className="mb-2 block text-sm font-medium">YouTube URL</label>
+            <Input type="url" name="youtubeUrl" value={formData.youtubeUrl || ""} onChange={handleChange} placeholder="https://youtube.com/watch?v=…" />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-medium">Instagram reel URL</label>
+            <Input type="url" name="instagramReelUrl" value={formData.instagramReelUrl || ""} onChange={handleChange} placeholder="https://instagram.com/reel/…" />
+          </div>
+        </div>
+        <AdminSectionCopyFields
+          defaults={sectionDefaults.videos}
+          title={ds.videos?.title ?? ""}
+          lead={ds.videos?.lead ?? ""}
+          body={ds.videos?.body ?? ""}
+          onTitleChange={(v) => patchDetailSection("videos", "title", v)}
+          onLeadChange={(v) => patchDetailSection("videos", "lead", v)}
+          onBodyChange={(v) => patchDetailSection("videos", "body", v)}
+          showBody={false}
+        />
+      </AdminSectionShell>
+
+      <AdminSectionShell step={8} id="admin-section-virtual-tour" title="360° virtual view" description="Optional — only shown when 360 image is set.">
+        <div>
+          <label className="mb-2 block text-sm font-medium">360° image</label>
+          <div className="flex items-center gap-2">
+            <Input type="url" name="virtualTour" value={formData.virtualTour || ""} onChange={handleChange} className="flex-1" placeholder="Media Library or paste URL" />
+            <Button
+              type="button"
+              variant="outline"
+              className="gap-2"
+              onClick={() => setMediaPicker({ kind: "virtualTour" })}
+            >
+              <FolderOpen className="h-4 w-4" /> Media Library
+            </Button>
+          </div>
+        </div>
+        <AdminSectionCopyFields
+          defaults={sectionDefaults.virtualTour}
+          title={ds.virtualTour?.title ?? ""}
+          lead={ds.virtualTour?.lead ?? ""}
+          body={ds.virtualTour?.body ?? ""}
+          onTitleChange={(v) => patchDetailSection("virtualTour", "title", v)}
+          onLeadChange={(v) => patchDetailSection("virtualTour", "lead", v)}
+          onBodyChange={(v) => patchDetailSection("virtualTour", "body", v)}
+          showBody={false}
+        />
+      </AdminSectionShell>
+
+      <AdminSectionShell step={9} id="admin-section-developer" title="Developer profile" description="Shown when developer name is set (Section 1).">
+        {showSeoFields ? (
+          <div className="mb-4">
+            <label className="mb-2 block text-sm font-medium">Assigned developer profile</label>
+            <Select value={String(formData.developerId || "") || "unassigned"} onValueChange={(v) => handleSelectChange("developerId", v === "unassigned" ? "" : v)}>
+              <SelectTrigger><SelectValue placeholder="Select developer" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="unassigned">Unassigned</SelectItem>
+                {developerOptions.map((item) => (
+                  <SelectItem key={item._id} value={item._id}>{item.name} (@{item.username})</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        ) : null}
+        <AdminSectionCopyFields
+          defaults={sectionDefaults.developer}
+          title={ds.developer?.title ?? ""}
+          lead={ds.developer?.lead ?? ""}
+          body={ds.developer?.body ?? ""}
+          onTitleChange={(v) => patchDetailSection("developer", "title", v)}
+          onLeadChange={(v) => patchDetailSection("developer", "lead", v)}
+          onBodyChange={(v) => patchDetailSection("developer", "body", v)}
+          richLead
+          bodyRows={5}
+        />
+      </AdminSectionShell>
+
+      <AdminSectionShell step={10} id="admin-section-expert" title="Expert opinion" description="Leave body empty to use auto-generated expert note.">
+        <AdminSectionCopyFields
+          defaults={sectionDefaults.expertOpinion}
+          title={ds.expertOpinion?.title ?? ""}
+          lead={ds.expertOpinion?.lead ?? ""}
+          body={ds.expertOpinion?.body ?? ""}
+          onTitleChange={(v) => patchDetailSection("expertOpinion", "title", v)}
+          onLeadChange={(v) => patchDetailSection("expertOpinion", "lead", v)}
+          onBodyChange={(v) => patchDetailSection("expertOpinion", "body", v)}
+          showLead={false}
+          bodyRows={6}
+          bodyPlaceholder="Full expert note (3–5 sentences). Leave empty for auto text."
+        />
+      </AdminSectionShell>
+
+      <AdminSectionShell step={11} id="admin-section-faq" title="FAQs" description="Section heading + Q&A accordion on the live page.">
+        <AdminFaqSectionEditor
+          project={formData}
+          detailSections={ds}
+          faqs={formData.faqs || []}
+          onDetailSectionsChange={(detailSections) => setFormData((prev) => ({ ...prev, detailSections }))}
+          onFaqsChange={(faqs) => setFormData((prev) => ({ ...prev, faqs }))}
+        />
+      </AdminSectionShell>
+
+      <AdminSectionShell step={12} id="admin-section-similar" title="Similar projects" description="Projects are picked automatically — edit heading only if needed.">
+        <AdminSectionCopyFields
+          defaults={sectionDefaults.similarProjects}
+          title={ds.similarProjects?.title ?? ""}
+          lead={ds.similarProjects?.lead ?? ""}
+          body={ds.similarProjects?.body ?? ""}
+          onTitleChange={(v) => patchDetailSection("similarProjects", "title", v)}
+          onLeadChange={(v) => patchDetailSection("similarProjects", "lead", v)}
+          onBodyChange={(v) => patchDetailSection("similarProjects", "body", v)}
+          showBody={false}
+        />
+      </AdminSectionShell>
+
+      <AdminSectionShell
+        step={14}
+        id="admin-section-visibility"
+        title="Visibility & homepage flags"
+        description="Control homepage collections and publish state."
+      >
+        <ProjectVisibilityCmsFields formData={formData} setFormData={setFormData} />
+      </AdminSectionShell>
+
+      <AdminSectionShell
+        step={15}
+        id="admin-section-page-layout"
+        title="Page layout (CMS)"
+        description="Enterprise CMS blocks — reorder, edit, and publish a custom block layout for this project's public page. Legacy sections keep rendering until you publish."
+      >
+        <ProjectLayoutEditor
+          value={formData.pageLayout as ProjectPageLayout}
+          onChange={(pageLayout) => setFormData((prev) => ({ ...prev, pageLayout: pageLayout as Project["pageLayout"] }))}
+          onSeedFromLegacy={handleSeedLayoutFromLegacy}
+          onPublish={() => void handlePublishLayout()}
+          onRollback={() => void handleRollbackLayout()}
+          publishing={layoutPublishing}
+        />
+        {!projectId ? (
+          <p className="text-xs text-muted-foreground">
+            Save the project first to publish or roll back the block layout — editing and seeding work immediately.
+          </p>
+        ) : null}
+      </AdminSectionShell>
+
+      {showSeoFields ? (
+        <AdminSectionShell step={13} id="admin-section-seo" title="SEO & publish" description="Meta tags + brochure files. Google Doc import fills SEO fields.">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div>
+              <label className="mb-2 block text-sm font-medium">Public display name</label>
+              <Input name="publicDisplayName" value={formData.publicDisplayName || ""} onChange={handleChange} placeholder="Short card label (optional)" />
+            </div>
+            <div>
+              <label className="mb-2 block text-sm font-medium">Approval status</label>
+              <Select value={String(formData.approvalStatus || "draft")} onValueChange={(v) => handleSelectChange("approvalStatus", v as "draft" | "approved" | "rejected")}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="draft">Draft</SelectItem>
+                  <SelectItem value="approved">Approved</SelectItem>
+                  <SelectItem value="rejected">Rejected</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 border-t border-border/60 pt-4">
+            <div>
+              <label className="mb-2 block text-sm font-medium">Brochure PDF</label>
+              <div className="flex flex-wrap gap-2">
+                <Input
+                  type="url"
+                  name="brochureUrl"
+                  value={formData.brochureUrl || ""}
+                  onChange={handleChange}
+                  placeholder="URL, upload, or Media Library"
+                  className="min-w-[160px] flex-1"
+                />
+                <input
+                  ref={brochurePdfFileRef}
+                  type="file"
+                  accept="application/pdf,image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(e) => void handleDirectDocUpload(e.target.files, "brochure")}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="gap-2"
+                  disabled={directUploading === "brochure"}
+                  onClick={() => brochurePdfFileRef.current?.click()}
+                >
+                  {directUploading === "brochure" ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Upload className="h-4 w-4" />
+                  )}
+                  Upload
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="gap-2"
+                  onClick={() => setMediaPicker({ kind: "brochure" })}
+                >
+                  <FolderOpen className="h-4 w-4" /> Media Library
+                </Button>
+              </div>
+              {formData.brochureUrl ? (
+                <a
+                  href={formData.brochureUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-1.5 inline-block text-xs font-medium text-primary underline-offset-2 hover:underline"
+                >
+                  View current brochure
+                </a>
+              ) : null}
+            </div>
+            <div>
+              <label className="mb-2 block text-sm font-medium">Cost sheet</label>
+              <div className="flex flex-wrap gap-2">
+                <Input
+                  type="url"
+                  name="costSheetUrl"
+                  value={formData.costSheetUrl || ""}
+                  onChange={handleChange}
+                  placeholder="URL, upload, or Media Library"
+                  className="min-w-[160px] flex-1"
+                />
+                <input
+                  ref={costSheetFileRef}
+                  type="file"
+                  accept="application/pdf,image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(e) => void handleDirectDocUpload(e.target.files, "costSheet")}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="gap-2"
+                  disabled={directUploading === "costSheet"}
+                  onClick={() => costSheetFileRef.current?.click()}
+                >
+                  {directUploading === "costSheet" ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Upload className="h-4 w-4" />
+                  )}
+                  Upload
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="gap-2"
+                  onClick={() => setMediaPicker({ kind: "costSheet" })}
+                >
+                  <FolderOpen className="h-4 w-4" /> Media Library
+                </Button>
+              </div>
+              {formData.costSheetUrl ? (
+                <a
+                  href={formData.costSheetUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-1.5 inline-block text-xs font-medium text-primary underline-offset-2 hover:underline"
+                >
+                  View current cost sheet
+                </a>
+              ) : null}
+            </div>
+          </div>
+          <div className="space-y-3 border-t border-border/60 pt-4">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">SEO title</label>
+              <Input name="seoTitle" value={formData.seoTitle || ""} onChange={handleChange} maxLength={200} />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">SEO description</label>
+              <Textarea name="seoDescription" value={formData.seoDescription || ""} onChange={handleChange} rows={3} maxLength={320} />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">SEO keywords (comma separated)</label>
+              <Input value={(formData.seoKeywords || []).join(", ")} onChange={(e) => handleArrayChange("seoKeywords", e.target.value)} />
+            </div>
+          </div>
+          <ProjectSeoCmsFields formData={formData} setFormData={setFormData} />
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="gap-2"
+              onClick={() => setMediaPicker({ kind: "ogImage" })}
+            >
+              <FolderOpen className="h-4 w-4" /> Media Library (OG image)
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="gap-2"
+              onClick={() => setMediaPicker({ kind: "favicon" })}
+            >
+              <FolderOpen className="h-4 w-4" /> Media Library (Favicon)
+            </Button>
+            {formData.favicon ? (
+              <span className="self-center text-xs text-muted-foreground truncate max-w-[220px]">
+                Favicon set
+              </span>
+            ) : null}
+          </div>
+        </AdminSectionShell>
+      ) : (
+        <div className="rounded-xl border border-border bg-card p-5 space-y-4">
+          <p className="text-sm font-medium">Brochure & cost sheet</p>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div>
+              <label className="mb-2 block text-sm font-medium">Brochure</label>
+              <div className="flex flex-wrap gap-2">
+                <div className="min-w-0 flex-1 rounded-md border bg-muted/30 px-3 py-2 text-sm text-muted-foreground truncate">
+                  {formData.brochureUrl ? "Selected" : "Not selected"}
+                </div>
+                <input
+                  ref={brochurePdfFileRef}
+                  type="file"
+                  accept="application/pdf,image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(e) => void handleDirectDocUpload(e.target.files, "brochure")}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="gap-2"
+                  disabled={directUploading === "brochure"}
+                  onClick={() => brochurePdfFileRef.current?.click()}
+                >
+                  {directUploading === "brochure" ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Upload className="h-4 w-4" />
+                  )}
+                  Upload
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="gap-2"
+                  onClick={() => setMediaPicker({ kind: "brochure" })}
+                >
+                  <FolderOpen className="h-4 w-4" /> Media Library
+                </Button>
+              </div>
+              {formData.brochureUrl ? (
+                <a
+                  href={formData.brochureUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-1.5 inline-block text-xs font-medium text-primary underline-offset-2 hover:underline"
+                >
+                  View brochure
+                </a>
+              ) : null}
+            </div>
+            <div>
+              <label className="mb-2 block text-sm font-medium">Cost sheet</label>
+              <div className="flex flex-wrap gap-2">
+                <div className="min-w-0 flex-1 rounded-md border bg-muted/30 px-3 py-2 text-sm text-muted-foreground truncate">
+                  {formData.costSheetUrl ? "Selected" : "Not selected"}
+                </div>
+                <input
+                  ref={costSheetFileRef}
+                  type="file"
+                  accept="application/pdf,image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(e) => void handleDirectDocUpload(e.target.files, "costSheet")}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="gap-2"
+                  disabled={directUploading === "costSheet"}
+                  onClick={() => costSheetFileRef.current?.click()}
+                >
+                  {directUploading === "costSheet" ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Upload className="h-4 w-4" />
+                  )}
+                  Upload
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="gap-2"
+                  onClick={() => setMediaPicker({ kind: "costSheet" })}
+                >
+                  <FolderOpen className="h-4 w-4" /> Media Library
+                </Button>
+              </div>
+              {formData.costSheetUrl ? (
+                <a
+                  href={formData.costSheetUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-1.5 inline-block text-xs font-medium text-primary underline-offset-2 hover:underline"
+                >
+                  View cost sheet
+                </a>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="flex gap-3">
         <Button type="submit" disabled={isLoading} className="bg-blue-600">
           {isLoading ? "Saving..." : submitLabel}
         </Button>
       </div>
+
+      <MediaPicker
+        open={Boolean(mediaPicker)}
+        onOpenChange={(open) => {
+          if (!open) setMediaPicker(null);
+        }}
+        title="Choose media"
+        description="Upload a new file or select one from the Media Library."
+        allowUpload
+        folder="projects"
+        acceptTypes={
+          mediaPicker?.kind === "brochure" || mediaPicker?.kind === "costSheet"
+            ? ["document", "brochure", "image"]
+            : mediaPicker?.kind === "favicon"
+              ? ["image", "icon", "logo"]
+              : ["image", "logo"]
+        }
+        onSelect={(asset) => {
+          const url = asset.fileUrl;
+          const kind = mediaPicker?.kind;
+          if (!kind) return;
+          if (kind === "cover") {
+            setFormData((prev) => ({
+              ...prev,
+              image: url,
+              imageAlt: prev.imageAlt || asset.altText || asset.title || prev.imageAlt,
+            }));
+          } else if (kind === "gallery") {
+            setFormData((prev) => {
+              const prevG = Array.isArray(prev.gallery) ? prev.gallery : [];
+              const nextGallery = [...prevG, url];
+              const nextAlts = alignGalleryAlts(nextGallery, prev.galleryAlts);
+              const idx = nextGallery.length - 1;
+              nextAlts[idx] = asset.altText || asset.title || nextAlts[idx] || "";
+              return { ...prev, gallery: nextGallery, galleryAlts: nextAlts };
+            });
+          } else if (kind === "virtualTour") {
+            setFormData((prev) => ({ ...prev, virtualTour: url }));
+          } else if (kind === "brochure") {
+            setFormData((prev) => ({ ...prev, brochureUrl: url }));
+          } else if (kind === "costSheet") {
+            setFormData((prev) => ({ ...prev, costSheetUrl: url }));
+          } else if (kind === "favicon") {
+            setFormData((prev) => ({ ...prev, favicon: url }));
+          } else if (kind === "ogImage") {
+            setFormData((prev) => ({ ...prev, ogImage: url }));
+          } else if (kind === "floorPlan" && typeof mediaPicker.index === "number") {
+            const unitIndex = mediaPicker.index;
+            setFormData((prev) => ({
+              ...prev,
+              unitConfigs: (prev.unitConfigs || []).map((config, i) =>
+                i === unitIndex
+                  ? {
+                      ...config,
+                      floorPlanUrl: url,
+                      floorPlanAlt:
+                        asset.altText ||
+                        asset.title ||
+                        config.floorPlanAlt ||
+                        "",
+                    }
+                  : config,
+              ),
+            }));
+          }
+          setMediaPicker(null);
+        }}
+      />
+
+      <MediaPicker
+        open={galleryPickerOpen}
+        onOpenChange={setGalleryPickerOpen}
+        multi
+        max={60}
+        title="Bulk add gallery images"
+        description="Select multiple images from the Media Library to append to the gallery."
+        acceptTypes={["image"]}
+        folder="projects"
+        onSelect={() => {}}
+        onSelectMany={(assets) => {
+          setFormData((prev) => {
+            const prevG = Array.isArray(prev.gallery) ? prev.gallery : [];
+            const newUrls = assets.map((a) => a.fileUrl).filter((url) => !prevG.includes(url));
+            const nextGallery = [...prevG, ...newUrls];
+            const nextAlts = alignGalleryAlts(nextGallery, prev.galleryAlts);
+            assets.forEach((a, i) => {
+              const idx = prevG.length + i;
+              if (idx < nextGallery.length && !nextAlts[idx]) {
+                nextAlts[idx] = a.altText || a.title || "";
+              }
+            });
+            return { ...prev, gallery: nextGallery, galleryAlts: nextAlts };
+          });
+        }}
+      />
     </form>
   );
 };

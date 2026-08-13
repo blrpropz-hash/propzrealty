@@ -81,7 +81,12 @@ function buildDocument(p: Project): string {
     p.seoDescription || "",
     ...(p.seoKeywords || []),
     ...(p.amenities || []),
-    ...(p.unitConfigs || []).flatMap((u) => [u.type, u.size, u.price]),
+    ...(p.unitConfigs || []).flatMap((u) => [u.type, u.size, u.price, u.superBuiltUp, u.carpetArea]),
+    ...(p.faqs || []).flatMap((f) => [f.question, f.answer]),
+    ...(p.highlightItems || []).flatMap((h) => [h.label, h.value]),
+    ...(p.detailSections
+      ? Object.values(p.detailSections).flatMap((s) => [s?.title, s?.lead, s?.intro, s?.body])
+      : []),
   ];
   return parts.filter(Boolean).join(" \n ").toLowerCase();
 }
@@ -321,6 +326,9 @@ function buildProjectFactLines(project: Project): string[] {
   const lines: string[] = [];
   lines.push(`Property type: ${typeLabel} — this reply uses only this listing’s fields (no mixing with other projects).`);
   lines.push(`Location: ${project.location || project.area || "—"}`);
+  if (project.developer?.trim() || project.builder?.trim()) {
+    lines.push(`Developer: ${(project.developer || project.builder || "").trim()}`);
+  }
   lines.push(`Price: ${project.priceRange?.trim() || "Not listed on Propz Realty"}`);
   lines.push(`Possession: ${project.possession?.trim() || "—"}`);
   lines.push(`Status: ${project.status?.trim() || "—"}`);
@@ -457,4 +465,11 @@ export function buildSearchParamsFromQuestion(question: string): string {
   const terms = tokenizeQuery(question).slice(0, 6);
   if (terms.length === 0) return "";
   return `search=${encodeURIComponent(terms.join(" "))}`;
+}
+
+/** Single-project Q&A — always scoped to one listing (project detail assistant). */
+export function answerProjectQuestion(question: string, project: Project): string {
+  const hits = retrieveProjectsRag(question, [project], 8);
+  const resolved = hits.length > 0 ? hits : [{ project, score: 1 }];
+  return synthesizeRagAnswer(question, resolved);
 }

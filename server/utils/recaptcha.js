@@ -11,9 +11,10 @@ const getRecaptchaMinScore = () => {
 const isRecaptchaEnabled = () => Boolean(getRecaptchaSecret());
 
 const getClientIp = (req) => {
-  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  if (forwarded) return forwarded;
-  return String(req.ip || '').trim();
+  // Prefer Express `req.ip` (honors TRUST_PROXY). Avoid trusting raw XFF alone.
+  const fromExpress = String(req?.ip || '').trim();
+  if (fromExpress) return fromExpress;
+  return String(req?.socket?.remoteAddress || '').trim();
 };
 
 const verifyRecaptchaToken = async ({ token, ip, expectedAction }) => {

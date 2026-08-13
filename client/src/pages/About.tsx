@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { Helmet } from "react-helmet-async";
 import WatermarkedImage from "@/components/WatermarkedImage";
 import PropzLogo from "@/assets/propz-logo.png";
 import heroBg from "@/assets/hero-bg.jpg";
@@ -9,7 +8,6 @@ import webBanner2 from "@/assets/project-2.jpg";
 import webBanner3 from "@/assets/hero-bg.jpg";
 import {
   LayoutGrid,
-  GitCompareArrows,
   PhoneForwarded,
   Heart,
   ArrowUpRight,
@@ -19,11 +17,10 @@ import {
   Scale,
   Eye,
 } from "lucide-react";
-import {
-  ABOUT_PAGE_DESCRIPTION,
-  ABOUT_PAGE_TITLE,
-  SITE_ORIGIN,
-} from "@/lib/projectSeo";
+import { useStaticPage } from "@/hooks/useStaticPage";
+import { StaticPageDocument } from "@/components/StaticPageDocument";
+import { BlogContent } from "@/lib/blogContent";
+import { processImageSrc } from "@/lib/imageUtils";
 
 function Section({
   children,
@@ -42,6 +39,19 @@ function Section({
 }
 
 export default function About() {
+  const { content, layoutMode, blocks, isDraftPreview } = useStaticPage("about");
+
+  if (layoutMode === "blocks" && blocks?.length) {
+    return (
+      <StaticPageDocument
+        content={content!}
+        layoutMode={layoutMode}
+        blocks={blocks}
+        isDraftPreview={isDraftPreview}
+      />
+    );
+  }
+
   const featureBlocks = [
     {
       eyebrow: "Premium residential community",
@@ -50,10 +60,10 @@ export default function About() {
       body: "Browse every available property from verified developers across the region — residential, commercial, and upcoming launches — without hopping between portals.",
     },
     {
-      eyebrow: "Modern development",
-      icon: GitCompareArrows,
-      title: "Compare side by side",
-      body: "Compare properties on price, location, amenities, floor plans, and developer reputation — with real data, not sponsored rankings or paid placements.",
+      eyebrow: "Private advisory",
+      icon: Sparkles,
+      title: "Personalized property matches",
+      body: "Connect with a Propz Property Advisor who understands your family's requirements — then receive a secure recommendation page curated for budget, commute, schools, and lifestyle.",
     },
     {
       eyebrow: "High-rise living",
@@ -65,29 +75,33 @@ export default function About() {
       eyebrow: "Landscaped residential project",
       icon: Heart,
       title: "Built for buyers, always",
-      body: "Our platform doesn't take commissions from buyers or accept payments to promote listings. Every feature — search, filters, comparisons — is designed for your benefit, not ours.",
+      body: "Our platform doesn't take commissions from buyers or accept payments to promote listings. Every feature is designed for your benefit, not ours.",
     },
   ];
 
+  const heroTitle = content?.title || "Real estate, reimagined for the buyer.";
+  const heroSubtitle =
+    content?.subtitle ||
+    "We built this platform with one belief — finding your home should be simple, transparent, and entirely in your hands. No brokers steering you toward a commission. No fragmented listings spread across the internet. Just every available property, directly from verified developers, in one place.";
+  const heroImage = content?.heroImageUrl
+    ? processImageSrc(content.heroImageUrl) || content.heroImageUrl
+    : heroBg;
+  const eyebrow = content?.eyebrow || "About us";
+
   return (
     <div className="min-h-screen bg-background overflow-x-hidden">
-      <Helmet>
-        <title>{ABOUT_PAGE_TITLE}</title>
-        <meta name="description" content={ABOUT_PAGE_DESCRIPTION} />
-        <link rel="canonical" href={`${SITE_ORIGIN}/about`} />
-        <meta property="og:title" content={ABOUT_PAGE_TITLE} />
-        <meta property="og:description" content={ABOUT_PAGE_DESCRIPTION} />
-        <meta property="og:url" content={`${SITE_ORIGIN}/about`} />
-        <meta property="og:type" content="website" />
-      </Helmet>
-
+      {isDraftPreview ? (
+        <div className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-center text-xs font-semibold text-amber-900">
+          Draft preview — not published
+        </div>
+      ) : null}
       <main>
         {/* Hero — split: full-bleed photo (no overlay) + copy on solid card */}
         <section className="border-b border-border">
           <div className="grid min-h-[min(92vh,720px)] md:grid-cols-2 md:min-h-[560px] lg:min-h-[640px]">
             <div className="relative min-h-[220px] md:min-h-0">
               <WatermarkedImage
-                src={heroBg}
+                src={heroImage}
                 alt="Bengaluru skyline"
                 showWatermark={false}
                 wrapperClassName="absolute inset-0 h-full w-full"
@@ -96,13 +110,19 @@ export default function About() {
             </div>
             <div className="flex flex-col justify-center bg-card px-5 py-12 text-center sm:px-8 md:px-10 md:text-left lg:px-14">
               <p className="font-body text-xs font-medium uppercase tracking-[0.2em] text-muted-foreground">
-                About us
+                {eyebrow}
               </p>
               <h1 className="mt-4 font-display text-[2rem] font-bold leading-[1.15] text-foreground sm:text-4xl md:mt-5 md:text-[2.35rem] md:leading-[1.12] lg:text-5xl">
-                Real estate, <span className="italic text-primary">reimagined</span> for the buyer.
+                {heroTitle.includes("reimagined") ? (
+                  <>
+                    Real estate, <span className="italic text-primary">reimagined</span> for the buyer.
+                  </>
+                ) : (
+                  heroTitle
+                )}
               </h1>
               <p className="mx-auto mt-6 max-w-xl font-body text-base leading-relaxed text-muted-foreground md:mx-0 md:mt-8 md:text-lg">
-                We built this platform with one belief — finding your home should be simple, transparent, and entirely in your hands. No brokers steering you toward a commission. No fragmented listings spread across the internet. Just every available property, directly from verified developers, in one place.
+                {heroSubtitle}
               </p>
               <p className="mx-auto mt-8 max-w-xl font-display text-lg italic leading-snug text-foreground md:mx-0 md:mt-10 md:text-xl">
                 Zero brokerage. Zero bias. Just the right home for you.
@@ -110,6 +130,14 @@ export default function About() {
             </div>
           </div>
         </section>
+
+        {content?.body?.trim() ? (
+          <section className="border-b border-border bg-background">
+            <div className="container py-10 md:py-14">
+              <BlogContent content={content.body} className="mx-auto max-w-3xl space-y-4 text-muted-foreground" />
+            </div>
+          </section>
+        ) : null}
 
         {/* Stats — simple strip, no overlap */}
         <section className="border-b border-border bg-card">
@@ -130,7 +158,7 @@ export default function About() {
               <div className="px-4 py-8 text-center md:py-6 md:px-8">
                 <p className="font-display text-4xl font-semibold tabular-nums text-primary md:text-5xl">1</p>
                 <p className="mx-auto mt-3 max-w-[220px] font-body text-sm leading-relaxed text-muted-foreground">
-                  Platform to browse, compare, and decide with clarity
+                  Platform to discover, connect, and decide with clarity
                 </p>
               </div>
             </div>

@@ -3,8 +3,11 @@ export type ProjectStatus = "Ready to Move" | "Under Construction" | "New Launch
 
 export interface UnitConfig {
   type: string;
-  size: string;
+  size?: string;
+  superBuiltUp?: string;
+  carpetArea?: string;
   price: string;
+  floorPlanUrl?: string;
 }
 
 export interface Project {

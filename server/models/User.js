@@ -167,8 +167,9 @@ userSchema.methods.isLoginLocked = function isLoginLocked() {
 };
 
 userSchema.methods.registerFailedLoginAttempt = async function registerFailedLoginAttempt() {
-  const MAX_ATTEMPTS = 5;
-  const LOCK_MS = 15 * 60 * 1000;
+  const { rateLimitConfig } = require('../config/rateLimitConfig');
+  const MAX_ATTEMPTS = rateLimitConfig.AUTH_LOCKOUT_MAX_ATTEMPTS;
+  const LOCK_MS = rateLimitConfig.AUTH_LOCKOUT_MS;
 
   this.failedLoginAttempts = (Number(this.failedLoginAttempts) || 0) + 1;
   if (this.failedLoginAttempts >= MAX_ATTEMPTS) {

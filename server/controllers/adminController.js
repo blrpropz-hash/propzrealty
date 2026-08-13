@@ -9,17 +9,17 @@ const User = require('../models/User');
 const Upload = require('../models/Upload');
 
 // Get all admins
-const getAllAdmins = async (req, res) => {
+const getAllAdmins = async (req, res, next) => {
   try {
     const admins = await Admin.find();
     res.json(admins);
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return next(error);
   }
 };
 
 // Admin login
-const adminLogin = async (req, res) => {
+const adminLogin = async (req, res, next) => {
   const { username, password } = req.body;
   try {
     const admin = await Admin.findOne({ username }).select('+password');
@@ -36,18 +36,18 @@ const adminLogin = async (req, res) => {
       },
     });
   } catch (error) {
-    return res.status(500).json({ message: error.message });
+    return next(error);
   }
 };
 
 // Create admin
-const createAdmin = async (req, res) => {
+const createAdmin = async (req, res, next) => {
   const admin = new Admin(req.body);
   try {
     const newAdmin = await admin.save();
     res.status(201).json(newAdmin);
   } catch (error) {
-    res.status(400).json({ message: error.message });
+    return next(error);
   }
 };
 
@@ -78,7 +78,7 @@ const getProjects = async (_req, res, next) => {
 const updateProject = async (req, res, next) => {
   try {
     const project = await Project.findByIdAndUpdate(req.params.id, req.body, {
-      new: true,
+      returnDocument: 'after',
       runValidators: true,
     });
 
@@ -130,7 +130,7 @@ const getLeads = async (_req, res, next) => {
 const updateLead = async (req, res, next) => {
   try {
     const lead = await Lead.findByIdAndUpdate(req.params.id, req.body, {
-      new: true,
+      returnDocument: 'after',
       runValidators: true,
     }).populate('assignedAgent', 'name email phone role');
 
@@ -168,18 +168,39 @@ const getUsers = async (_req, res, next) => {
 };
 
 const updateUser = async (req, res, next) => {
+  // Legacy duplicate of userController.updateUser — keep the same hardening if remounted.
   try {
-    const allowedFields = ['name', 'phone', 'role'];
-    const updatePayload = {};
+    const {
+      isValidMongoId,
+      parseAdminUserUpdate,
+      ADMIN_ASSIGNABLE_ROLES,
+    } = require('../utils/authInputValidation');
 
-    allowedFields.forEach((field) => {
-      if (req.body[field] !== undefined) {
-        updatePayload[field] = req.body[field];
-      }
-    });
+    if (!isValidMongoId(req.params.id)) {
+      return res.status(400).json({ message: 'Validation failed', errors: ['Invalid user id'] });
+    }
 
-    const user = await User.findByIdAndUpdate(req.params.id, updatePayload, {
-      new: true,
+    const parsed = parseAdminUserUpdate(req.body);
+    if (!parsed.ok) {
+      return res.status(400).json({ message: 'Validation failed', errors: parsed.errors });
+    }
+
+    const existing = await User.findById(req.params.id).select('-password');
+    if (!existing) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+    if (existing.role === 'admin') {
+      return res.status(403).json({ message: 'Admin accounts cannot be modified through this endpoint' });
+    }
+    if (
+      parsed.payload.role !== undefined &&
+      !ADMIN_ASSIGNABLE_ROLES.includes(parsed.payload.role)
+    ) {
+      return res.status(403).json({ message: 'Role change not permitted' });
+    }
+
+    const user = await User.findByIdAndUpdate(req.params.id, parsed.payload, {
+      returnDocument: 'after',
       runValidators: true,
     }).select('-password');
 

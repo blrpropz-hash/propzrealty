@@ -1,6 +1,7 @@
 import React from "react";
 import {
   Check,
+  Copy,
   Download,
   Edit2,
   Trash2,
@@ -12,6 +13,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Table,
   TableBody,
@@ -28,11 +30,16 @@ import {
 } from "@/components/ui/tooltip";
 import { Project } from "@/services/projectService";
 import { getProjectUrl } from "@/lib/projectUrl";
+import { computeProjectCompleteness } from "@/lib/projectCompleteness";
 
 interface ProjectTableProps {
   projects: Project[];
+  selectedIds: string[];
+  onToggleSelect: (id: string) => void;
+  onToggleSelectAll: () => void;
   onEdit: (id: string) => void;
   onDelete: (id: string) => void;
+  onClone?: (id: string) => void;
   onPublish?: (id: string) => void;
   onUnpublish?: (id: string) => void;
   onReject?: (id: string) => void;
@@ -51,8 +58,12 @@ const isLiveOnSite = (project: Project): boolean =>
 
 const ProjectTable: React.FC<ProjectTableProps> = ({
   projects,
+  selectedIds,
+  onToggleSelect,
+  onToggleSelectAll,
   onEdit,
   onDelete,
+  onClone,
   onPublish,
   onUnpublish,
   onReject,
@@ -64,6 +75,8 @@ const ProjectTable: React.FC<ProjectTableProps> = ({
     return "bg-emerald-100 text-emerald-900 border-emerald-200";
   };
 
+  const allSelected = projects.length > 0 && projects.every((p) => p._id && selectedIds.includes(p._id));
+
   return (
     <TooltipProvider delayDuration={200}>
       <div className="rounded-xl border border-border/60 bg-card shadow-sm overflow-hidden">
@@ -71,7 +84,11 @@ const ProjectTable: React.FC<ProjectTableProps> = ({
           <Table>
             <TableHeader>
               <TableRow className="bg-muted/50 hover:bg-muted/50">
+                <TableHead className="w-10">
+                  <Checkbox checked={allSelected} onCheckedChange={() => onToggleSelectAll()} aria-label="Select all" />
+                </TableHead>
                 <TableHead className="font-semibold min-w-[160px]">Project</TableHead>
+                <TableHead className="font-semibold whitespace-nowrap">Score</TableHead>
                 <TableHead className="font-semibold whitespace-nowrap">Developer</TableHead>
                 <TableHead className="font-semibold whitespace-nowrap">Review</TableHead>
                 <TableHead className="font-semibold whitespace-nowrap">On site</TableHead>
@@ -79,13 +96,13 @@ const ProjectTable: React.FC<ProjectTableProps> = ({
                 <TableHead className="font-semibold">Type</TableHead>
                 <TableHead className="font-semibold">Price</TableHead>
                 <TableHead className="font-semibold">Files</TableHead>
-                <TableHead className="font-semibold text-right min-w-[200px]">Actions</TableHead>
+                <TableHead className="font-semibold text-right min-w-[220px]">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {projects.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={9} className="text-center py-12 text-muted-foreground">
+                  <TableCell colSpan={11} className="text-center py-12 text-muted-foreground">
                     No projects found
                   </TableCell>
                 </TableRow>
@@ -95,14 +112,37 @@ const ProjectTable: React.FC<ProjectTableProps> = ({
                   const live = isLiveOnSite(project);
                   const id = project._id!;
                   const publicUrl = getProjectUrl(project);
+                  const score = project.completeness?.score ?? computeProjectCompleteness(project).score;
+                  const selected = selectedIds.includes(id);
 
                   return (
                     <TableRow key={id} className="border-b border-border/40 hover:bg-muted/30">
+                      <TableCell className="align-middle">
+                        <Checkbox checked={selected} onCheckedChange={() => onToggleSelect(id)} aria-label={`Select ${project.name}`} />
+                      </TableCell>
                       <TableCell className="align-top">
                         <p className="font-medium text-foreground">{project.name}</p>
-                        {project.status ? (
-                          <p className="text-[11px] text-muted-foreground mt-0.5">{project.status}</p>
-                        ) : null}
+                        <div className="mt-0.5 flex flex-wrap gap-1">
+                          {project.isFeatured ? <span className="rounded bg-muted px-1 text-[10px]">Featured</span> : null}
+                          {project.isTrending ? <span className="rounded bg-muted px-1 text-[10px]">Trending</span> : null}
+                          {project.isLuxury ? <span className="rounded bg-muted px-1 text-[10px]">Luxury</span> : null}
+                          {project.status ? (
+                            <span className="text-[11px] text-muted-foreground">{project.status}</span>
+                          ) : null}
+                        </div>
+                      </TableCell>
+                      <TableCell className="align-top">
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+                            score >= 80
+                              ? "bg-emerald-100 text-emerald-900"
+                              : score >= 50
+                                ? "bg-amber-100 text-amber-900"
+                                : "bg-red-100 text-red-900"
+                          }`}
+                        >
+                          {score}%
+                        </span>
                       </TableCell>
                       <TableCell className="text-sm align-top">
                         {typeof project.developerId === "object"
@@ -265,6 +305,23 @@ const ProjectTable: React.FC<ProjectTableProps> = ({
                             </Tooltip>
                           ) : null}
 
+                          {onClone ? (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="icon"
+                                  className="h-8 w-8"
+                                  onClick={() => onClone(id)}
+                                >
+                                  <Copy className="h-4 w-4" />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>Clone as draft</TooltipContent>
+                            </Tooltip>
+                          ) : null}
+
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <Button
@@ -304,8 +361,7 @@ const ProjectTable: React.FC<ProjectTableProps> = ({
           </Table>
         </div>
         <p className="border-t border-border/40 bg-muted/20 px-4 py-2 text-[11px] text-muted-foreground">
-          <strong>Publish</strong> = approved + visible on the public site. <strong>Take offline</strong> hides the
-          listing but keeps review status. <strong>Draft</strong> sends the project back to draft and hides it.
+          <strong>Publish</strong> = approved + visible. <strong>Clone</strong> creates a draft copy. Select rows for bulk actions.
         </p>
       </div>
     </TooltipProvider>

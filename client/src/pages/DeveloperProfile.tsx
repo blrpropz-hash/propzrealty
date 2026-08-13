@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import FeaturedListingCard from "@/components/FeaturedListingCard";
 import { getProjects } from "@/services/projectService";
 import type { Project } from "@/services/projectService";
-import { findDeveloperBySlug, getProjectsForSlug } from "@/lib/developerDirectory";
+import { findDeveloperBySlug, getProjectsForSlug, isLodhaDeveloper } from "@/lib/developerDirectory";
 import { useShortlist } from "@/contexts/ShortlistContext";
 import { useCompare } from "@/contexts/CompareContext";
 import { applySeo } from "@/lib/seo";
@@ -73,6 +73,7 @@ export default function DeveloperProfile() {
   }
 
   const cover = dev?.coverImage;
+  const partnerLogo = Boolean(dev && isLodhaDeveloper(dev.name));
 
   return (
     <div className="min-h-screen bg-mesh font-body">
@@ -94,9 +95,17 @@ export default function DeveloperProfile() {
         ) : (
           <>
             <div className="glass-panel overflow-hidden rounded-3xl">
-              <div className="relative h-44 md:h-56">
+              <div className={`relative h-44 md:h-56 ${partnerLogo ? "bg-white" : ""}`}>
                 {cover ? (
-                  <img src={cover} alt="" className="h-full w-full object-cover" />
+                  <img
+                    src={cover}
+                    alt=""
+                    className={
+                      partnerLogo
+                        ? "h-full w-full object-contain object-center p-6 md:p-8"
+                        : "h-full w-full object-cover object-center"
+                    }
+                  />
                 ) : (
                   <div className="flex h-full items-center justify-center bg-gradient-to-br from-primary/20 to-muted/30">
                     <Building2 className="h-16 w-16 text-primary/35" />

@@ -16,5 +16,12 @@ server/local.env
 server/uploads/
 server/scripts/output/
 
-# Local archives — do not commit
+# Local archives / deploy dumps — do not commit
 server.zip
+.deploy.env
+propz-frontend-deploy.zip
+propz-full-deploy.zip
+propz-full-deploy/
+server-upload.zip
+*.tsbuildinfo
+visitor-unique-ips*.txt

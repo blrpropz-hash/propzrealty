@@ -1,6 +1,7 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const Project = require('../models/Project');
+const { formatMetaTitle } = require('../lib/formatMetaTitle');
 
 const router = express.Router();
 
@@ -10,6 +11,15 @@ const SITE_URL = (process.env.SITE_URL || 'https://propzrealty.in').replace(/\/+
 const API_URL = (process.env.API_URL || 'https://api.propzrealty.in').replace(/\/+$/, '');
 
 const DEFAULT_OG_IMAGE = `${SITE_URL}/propz-preview.jpg`;
+
+/** Prevent </script> breakout when project copy is embedded in JSON-LD. */
+function safeJsonLd(data) {
+  return JSON.stringify(data)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028|\u2029/g, '');
+}
 const PUBLISHED_FILTER = [
   { $or: [{ approvalStatus: 'approved' }, { approvalStatus: { $exists: false } }] },
   { $or: [{ isPublished: true }, { isPublished: { $exists: false } }] },
@@ -92,8 +102,12 @@ router.get('/projects/:slug', async (req, res) => {
   const projectUrl = `${SITE_URL}/projects/${esc(projectSlug)}`;
 
   const title = project
-    ? esc(project.seoTitle || `${project.name} in ${project.location || 'Bengaluru'} | Propz Realty`)
-    : 'Propz Realty – Premium Real Estate in Bengaluru';
+    ? esc(
+        project.seoTitle
+          ? formatMetaTitle(project.seoTitle)
+          : formatMetaTitle(`${project.name} in ${project.location || 'Bengaluru'}`),
+      )
+    : formatMetaTitle('Premium Real Estate in Bengaluru');
 
   const developerName = project?.builder || project?.developer || 'leading developers';
   const description = project
@@ -117,11 +131,11 @@ router.get('/projects/:slug', async (req, res) => {
 
   // JSON-LD structured data (RealEstateListing)
   const jsonLd = project
-    ? JSON.stringify({
+    ? safeJsonLd({
         '@context': 'https://schema.org',
         '@type': 'RealEstateListing',
-        name: project.name,
-        description: project.seoDescription || project.description || '',
+        name: String(project.name || '').slice(0, 500),
+        description: String(project.seoDescription || project.description || '').slice(0, 2000),
         url: projectUrl,
         image: ogImage,
         address: {
@@ -146,7 +160,7 @@ router.get('/projects/:slug', async (req, res) => {
   <link rel="canonical" href="${projectUrl}" />
 
   <!-- Do not index this redirect page; only the real SPA page should be indexed -->
-  <meta name="robots" content="index, follow" />
+  <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1" />
 
   <title>${title}</title>
   <meta name="description" content="${description}" />

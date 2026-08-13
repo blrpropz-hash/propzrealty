@@ -124,9 +124,10 @@ const generateSeo = async (req, res, next) => {
     const raw = await response.json().catch(() => ({}));
 
     if (!response.ok) {
+      console.error('[seo generate] Claude API error:', raw?.error?.message || response.status);
       return next({
-        statusCode: response.status || 502,
-        message: raw?.error?.message || 'Claude API request failed',
+        statusCode: 502,
+        message: 'Assistant request failed',
         errors: [],
       });
     }

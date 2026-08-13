@@ -8,28 +8,39 @@ import { CompareProvider } from "@/contexts/CompareContext";
 import { ShortlistProvider } from "@/contexts/ShortlistContext";
 import { SiteSettingsProvider } from "@/contexts/SiteSettingsContext";
 import MobileContactBar from "@/components/MobileContactBar";
-import CompareBar from "@/components/CompareBar";
-import ExpertMeetingCTA from "@/components/ExpertMeetingCTA";
+import HomeFloatingFooter from "@/components/HomeFloatingFooter";
+import CookieConsentBanner from "@/components/CookieConsentBanner";
+import CustomSearchPromo from "@/components/leads/CustomSearchPromo";
 import ScrollToTop from "@/components/ScrollToTop";
+import MetaRouteTracker from "@/components/MetaRouteTracker";
+import VisitorRouteTracker from "@/components/VisitorRouteTracker";
+import TrailingSlashRedirect from "@/components/TrailingSlashRedirect";
 import Navbar from "@/components/Navbar";
 import RequireAdminRoute from "@/components/admin/RequireAdminRoute";
 import RequireDeveloperRoute from "@/components/developer/RequireDeveloperRoute";
 
-const Index = lazy(() => import("./pages/Index"));
+import Index from "./pages/Index";
 const Projects = lazy(() => import("./pages/Projects"));
 const ProjectDetail = lazy(() => import("./pages/ProjectDetail"));
 const Compare = lazy(() => import("./pages/Compare"));
 const Shortlist = lazy(() => import("./pages/Shortlist"));
-const NotFound = lazy(() => import("./pages/NotFound"));
-const WhyPropz = lazy(() => import("./pages/WhyPropz"));
+import WhyPropz from "./pages/WhyPropz";
 const About = lazy(() => import("./pages/About"));
+const Contact = lazy(() => import("./pages/Contact"));
 const Disclaimer = lazy(() => import("./pages/Disclaimer"));
 const MyVisits = lazy(() => import("./pages/MyVisits"));
 const Login = lazy(() => import("./pages/Login"));
 const ThankYou = lazy(() => import("./pages/ThankYou"));
+const SeoListingPage = lazy(() => import("./pages/SeoListingPage"));
+import SeoListingCatchAll from "@/components/SeoListingCatchAll";
+import { SEO_LISTINGS } from "@/lib/seoListings";
+const Blog = lazy(() => import("./pages/Blog"));
+const BlogPost = lazy(() => import("./pages/BlogPost"));
 const Developers = lazy(() => import("./pages/Developers"));
 const DeveloperProfile = lazy(() => import("./pages/DeveloperProfile"));
 const PrivacyPolicy = lazy(() => import("./pages/PrivacyPolicy"));
+const Terms = lazy(() => import("./pages/Terms"));
+const SitemapPage = lazy(() => import("./pages/Sitemap"));
 // Admin Pages
 const AdminLogin = lazy(() => import("./pages/admin/Login"));
 const AdminDashboard = lazy(() => import("./pages/admin/Dashboard"));
@@ -39,9 +50,20 @@ const AdminEditProject = lazy(() => import("./pages/admin/EditProject"));
 const AdminUsers = lazy(() => import("./pages/admin/Users"));
 const AdminActivities = lazy(() => import("./pages/admin/Activities"));
 const AdminCallTracks = lazy(() => import("./pages/admin/CallTracks"));
+const AdminVisitors = lazy(() => import("./pages/admin/Visitors"));
 const AdminSettings = lazy(() => import("./pages/admin/Settings"));
+const AdminMediaLibrary = lazy(() => import("./pages/admin/MediaLibrary"));
+const AdminHomepageBuilder = lazy(() => import("./pages/admin/HomepageBuilder"));
+const AdminPages = lazy(() => import("./pages/admin/Pages"));
+const AdminPageEdit = lazy(() => import("./pages/admin/PageEdit"));
+const AdminHeroSlides = lazy(() => import("./pages/admin/HeroSlides"));
 const AdminDevelopers = lazy(() => import("./pages/admin/Developers"));
 const AdminSheets = lazy(() => import("./pages/admin/Sheets"));
+const AdminSeoPages = lazy(() => import("./pages/admin/SeoPages"));
+const AdminBlogs = lazy(() => import("./pages/admin/Blogs"));
+const AdminCmsPages = lazy(() => import("./pages/admin/CmsPages"));
+const AdminCmsPageEdit = lazy(() => import("./pages/admin/CmsPageEdit"));
+const CmsPageView = lazy(() => import("./pages/CmsPageView"));
 const AdminMfaVerify = lazy(() => import("./pages/admin/MfaVerify"));
 const DeveloperLogin = lazy(() => import("./pages/developer/Login"));
 const DeveloperDashboard = lazy(() => import("./pages/developer/Dashboard"));
@@ -56,6 +78,9 @@ const AppChrome = () => {
     <>
       {/* This resets scroll when page changes */}
       <ScrollToTop />
+      <TrailingSlashRedirect />
+      <MetaRouteTracker />
+      <VisitorRouteTracker />
       {!hideNavbar && <Navbar />}
       <Suspense
         fallback={
@@ -74,11 +99,17 @@ const AppChrome = () => {
           <Route path="/shortlist" element={<Shortlist />} />
           <Route path="/why-propz" element={<WhyPropz />} />
           <Route path="/about" element={<About />} />
+          <Route path="/contact" element={<Contact />} />
           <Route path="/disclaimer" element={<Disclaimer />} />
           <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+          <Route path="/terms" element={<Terms />} />
+          <Route path="/sitemap" element={<SitemapPage />} />
           <Route path="/my-visits" element={<MyVisits />} />
           <Route path="/thank-you" element={<ThankYou />} />
           <Route path="/login" element={<Login />} />
+          <Route path="/blog" element={<Blog />} />
+          <Route path="/blog/:slug" element={<BlogPost />} />
+          <Route path="/p/:slug" element={<CmsPageView />} />
           <Route path="/developers" element={<Developers />} />
           <Route path="/developers/:slug" element={<DeveloperProfile />} />
           <Route path="/developer/login" element={<DeveloperLogin />} />
@@ -106,6 +137,38 @@ const AppChrome = () => {
             element={
               <RequireAdminRoute>
                 <AdminProjects />
+              </RequireAdminRoute>
+            }
+          />
+          <Route
+            path="/admin/seo-pages"
+            element={
+              <RequireAdminRoute>
+                <AdminSeoPages />
+              </RequireAdminRoute>
+            }
+          />
+          <Route
+            path="/admin/blogs"
+            element={
+              <RequireAdminRoute>
+                <AdminBlogs />
+              </RequireAdminRoute>
+            }
+          />
+          <Route
+            path="/admin/cms-pages"
+            element={
+              <RequireAdminRoute>
+                <AdminCmsPages />
+              </RequireAdminRoute>
+            }
+          />
+          <Route
+            path="/admin/cms-pages/:id"
+            element={
+              <RequireAdminRoute>
+                <AdminCmsPageEdit />
               </RequireAdminRoute>
             }
           />
@@ -150,6 +213,54 @@ const AppChrome = () => {
             }
           />
           <Route
+            path="/admin/visitors"
+            element={
+              <RequireAdminRoute>
+                <AdminVisitors />
+              </RequireAdminRoute>
+            }
+          />
+          <Route
+            path="/admin/media"
+            element={
+              <RequireAdminRoute>
+                <AdminMediaLibrary />
+              </RequireAdminRoute>
+            }
+          />
+          <Route
+            path="/admin/homepage"
+            element={
+              <RequireAdminRoute>
+                <AdminHomepageBuilder />
+              </RequireAdminRoute>
+            }
+          />
+          <Route
+            path="/admin/pages"
+            element={
+              <RequireAdminRoute>
+                <AdminPages />
+              </RequireAdminRoute>
+            }
+          />
+          <Route
+            path="/admin/pages/:key"
+            element={
+              <RequireAdminRoute>
+                <AdminPageEdit />
+              </RequireAdminRoute>
+            }
+          />
+          <Route
+            path="/admin/hero-slides"
+            element={
+              <RequireAdminRoute>
+                <AdminHeroSlides />
+              </RequireAdminRoute>
+            }
+          />
+          <Route
             path="/admin/settings"
             element={
               <RequireAdminRoute>
@@ -174,14 +285,20 @@ const AppChrome = () => {
             }
           />
 
-          {/* 404 */}
-          <Route path="*" element={<NotFound />} />
+          {/* SEO landing pages (e.g. /2-bhk-flats-in-bangalore) */}
+          {SEO_LISTINGS.map((listing) => (
+            <Route key={listing.slug} path={listing.slug} element={<SeoListingPage />} />
+          ))}
+
+          {/* 404 — also handles SEO slugs if explicit routes miss */}
+          <Route path="*" element={<SeoListingCatchAll />} />
         </Routes>
       </Suspense>
 
       <MobileContactBar />
-      <CompareBar />
-      <ExpertMeetingCTA />
+      <HomeFloatingFooter />
+      <CookieConsentBanner />
+      <CustomSearchPromo />
     </>
   );
 };

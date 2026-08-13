@@ -57,43 +57,24 @@ const normalizeShortlist = (shortlist) => {
     return [];
   }
 
-  return [...new Set(shortlist.map((item) => String(item || '').trim()).filter(Boolean))];
+  const { isValidMongoId } = require('../utils/authInputValidation');
+  return [
+    ...new Set(
+      shortlist
+        .map((item) => String(item || '').trim())
+        .filter((id) => id && isValidMongoId(id)),
+    ),
+  ].slice(0, 50);
 };
 
 const normalizeSavedSearches = (savedSearches) => {
+  const { parseSavedSearchesBody } = require('../utils/adminRequestValidation');
   if (!Array.isArray(savedSearches)) {
     return [];
   }
-
-  return savedSearches
-    .map((entry) => {
-      const name = String(entry?.name || '').trim();
-      const filters = entry?.filters || {};
-
-      if (!name) {
-        return null;
-      }
-
-      const priceMin = Number(filters.priceMin);
-      const priceMax = Number(filters.priceMax);
-
-      return {
-        name,
-        filters: {
-          type: String(filters.type || 'all').trim() || 'all',
-          status: String(filters.status || 'all').trim() || 'all',
-          area: String(filters.area || 'all').trim() || 'all',
-          bhk: String(filters.bhk || 'all').trim() || 'all',
-          possession: String(filters.possession || 'all').trim() || 'all',
-          searchQuery: String(filters.searchQuery || '').trim(),
-          priceMin: Number.isFinite(priceMin) ? Math.max(0, Math.min(500, priceMin)) : 0,
-          priceMax: Number.isFinite(priceMax) ? Math.max(0, Math.min(500, priceMax)) : 500,
-        },
-        createdAt: entry?.createdAt ? new Date(entry.createdAt) : new Date(),
-      };
-    })
-    .filter(Boolean)
-    .slice(0, 20);
+  const parsed = parseSavedSearchesBody({ savedSearches });
+  if (!parsed.ok) return [];
+  return parsed.value.savedSearches;
 };
 
 const allowedTrackedActions = new Set([
@@ -143,6 +124,7 @@ const GENERIC_LOGIN_ERROR = 'Invalid username/phone/email or password';
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj || {}, key);
 const collectUnknownKeys = (input, allowedKeys = []) =>
   Object.keys(input || {}).filter((key) => !allowedKeys.includes(key));
+const { parseLoginBody } = require('../utils/authInputValidation');
 
 const toNumberInRange = (value, min, max) => {
   const numeric = Number(value);
@@ -219,7 +201,25 @@ const sanitizeTrackedMetadata = (action, metadata = {}) => {
   }
 
   if (action.startsWith('compare.') || action === 'filter.apply') {
-    return safe;
+    // Never return the raw client metadata object (Mongo operators / oversized payloads).
+    const compareMeta = {};
+    const projectId = sanitizeShortText(safe.projectId || safe.id || '', 120);
+    if (projectId) compareMeta.projectId = projectId;
+    const projectName = sanitizeShortText(safe.projectName || safe.name || '', 120);
+    if (projectName) compareMeta.projectName = projectName;
+    const filterKeys = ['type', 'status', 'area', 'bhk', 'possession', 'searchQuery', 'priceMin', 'priceMax'];
+    for (const key of filterKeys) {
+      if (safe[key] === undefined || safe[key] === null) continue;
+      if (typeof safe[key] === 'number' && Number.isFinite(safe[key])) {
+        compareMeta[key] = safe[key];
+      } else {
+        const text = sanitizeShortText(safe[key], 80);
+        if (text) compareMeta[key] = text;
+      }
+    }
+    const count = toNumberInRange(safe.count ?? safe.resultCount, 0, 10000);
+    if (count !== undefined) compareMeta.count = count;
+    return compareMeta;
   }
 
   return output;
@@ -300,32 +300,22 @@ const register = async (req, res) => {
 
 const login = async (req, res, next) => {
   try {
-    const { phone, email, password, username } = req.body;
-    const unknownKeys = collectUnknownKeys(req.body, ['phone', 'email', 'password', 'username', 'sessionId']);
-    if (unknownKeys.length) {
+    const parsed = parseLoginBody(req.body);
+    if (!parsed.ok) {
       return next({
         statusCode: 400,
         message: 'Validation failed',
-        errors: [`Unsupported fields: ${unknownKeys.join(', ')}`],
+        errors: parsed.errors,
       });
     }
-    if (hasOwn(req.body, 'sessionId') && String(req.body.sessionId || '').trim().length > 120) {
-      return next({ statusCode: 400, message: 'Validation failed', errors: ['sessionId is too long'] });
-    }
 
-    if (!password) {
-      return next({ statusCode: 400, message: 'Password is required', errors: [] });
-    }
-    if (String(password).length > 256) {
-      return next({ statusCode: 400, message: 'Validation failed', errors: ['Password is too long'] });
-    }
+    const { phone, email, password, username } = parsed.value;
 
     let user;
 
     // Explicit username (preferred for password users)
     if (username) {
-      const u = String(username).trim().toLowerCase();
-      user = await User.findOne({ username: u }).select('+password');
+      user = await User.findOne({ username }).select('+password');
       if (!user) {
         return next({
           statusCode: 401,
@@ -334,11 +324,7 @@ const login = async (req, res, next) => {
         });
       }
     } else if (phone) {
-      const normalizedPhone = String(phone).replace(/\D/g, '').slice(-10);
-      if (!/^\d{10}$/.test(normalizedPhone)) {
-        return next({ statusCode: 400, message: 'Enter a valid 10-digit phone number', errors: [] });
-      }
-      user = await User.findOne({ phone: normalizedPhone }).select('+password');
+      user = await User.findOne({ phone }).select('+password');
       if (!user) {
         return next({
           statusCode: 401,
@@ -347,16 +333,15 @@ const login = async (req, res, next) => {
         });
       }
     } else if (email) {
-      const normalizedEmail = String(email).trim().toLowerCase();
-      user = await User.findOne({ email: normalizedEmail }).select('+password');
+      user = await User.findOne({ email }).select('+password');
       if (!user) {
         return next({ statusCode: 401, message: GENERIC_LOGIN_ERROR, errors: [] });
       }
     } else {
       return next({
         statusCode: 400,
-        message: 'Username, phone number, or email is required',
-        errors: [],
+        message: 'Validation failed',
+        errors: ['Username, phone number, or email is required'],
       });
     }
 
@@ -365,9 +350,10 @@ const login = async (req, res, next) => {
     }
 
     if (typeof user.isLoginLocked === 'function' && user.isLoginLocked()) {
+      // Generic throttle response — do not confirm that the account exists or is locked.
       return next({
-        statusCode: 423,
-        message: 'Account temporarily locked due to repeated failed logins. Try again later.',
+        statusCode: 429,
+        message: 'Too many requests. Please try again later.',
         errors: [],
       });
     }
@@ -634,6 +620,9 @@ const getMe = async (req, res, next) => {
   try {
     return res.status(200).json({
       user: sanitizeUser(req.user),
+      session: {
+        mfaVerified: req.auth?.mfaVerified === true,
+      },
     });
   } catch (error) {
     return next(error);
@@ -652,8 +641,14 @@ const getShortlist = async (req, res, next) => {
 
 const updateShortlist = async (req, res, next) => {
   try {
+    const { parseShortlistBody } = require('../utils/adminRequestValidation');
+    const parsed = parseShortlistBody(req.body);
+    if (!parsed.ok) {
+      return next({ statusCode: 400, message: 'Validation failed', errors: parsed.errors });
+    }
+
     const previousShortlist = normalizeShortlist(req.user.shortlist);
-    const shortlist = normalizeShortlist(req.body?.shortlist);
+    const shortlist = parsed.value.shortlist;
 
     req.user.shortlist = shortlist;
     await req.user.save();
@@ -740,16 +735,27 @@ const trackActivity = async (req, res, next) => {
 
 const trackPublicActivity = async (req, res, next) => {
   try {
-    const action = String(req.body?.action || '').trim();
-    if (!allowedTrackedActions.has(action)) {
+    const { parsePublicActivityBody } = require('../utils/requestValidation');
+    const parsed = parsePublicActivityBody(req.body);
+    if (!parsed.ok) {
       return next({
         statusCode: 400,
-        message: 'Unsupported activity action',
-        errors: [],
+        message: 'Validation failed',
+        errors: parsed.errors,
       });
     }
 
-    const payload = await buildTrackedActivityPayload(action, req.body || {});
+    const { action, sessionId, entityType, entityId, entityName, details, metadata } = parsed.value;
+
+    // Use validated fields only; ignore client timestamps.
+    const payload = await buildTrackedActivityPayload(action, {
+      entityType,
+      entityId,
+      entityName,
+      details,
+      metadata,
+    });
+
     await logUserActivity({
       req,
       action,
@@ -761,7 +767,7 @@ const trackPublicActivity = async (req, res, next) => {
       actor: {
         id: null,
         name: 'Guest',
-        sessionId: req.body?.sessionId,
+        sessionId,
       },
     });
     return res.status(200).json({ message: 'Activity tracked' });
@@ -802,7 +808,7 @@ const trackHeartbeat = async (req, res, next) => {
           lastSeenAt: new Date(),
         },
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
 
     return res.status(200).json({ message: 'Heartbeat tracked' });
@@ -825,7 +831,13 @@ const getSavedSearches = async (req, res, next) => {
 
 const updateSavedSearches = async (req, res, next) => {
   try {
-    const savedSearches = normalizeSavedSearches(req.body?.savedSearches);
+    const { parseSavedSearchesBody } = require('../utils/adminRequestValidation');
+    const parsed = parseSavedSearchesBody(req.body);
+    if (!parsed.ok) {
+      return next({ statusCode: 400, message: 'Validation failed', errors: parsed.errors });
+    }
+
+    const savedSearches = parsed.value.savedSearches;
 
     req.user.savedSearches = savedSearches;
     await req.user.save();

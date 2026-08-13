@@ -6,11 +6,17 @@ import heroBg from "@/assets/hero-bg.jpg";
 import heroAltOne from "@/assets/project-1.jpg";
 import heroAltTwo from "@/assets/project-2.jpg";
 import { submitLead } from "@/services/leadService";
+import { getAuthChangeEventName, getStoredUser, isSiteUserLoggedIn } from "@/services/authService";
 import { isOtpBypassEnabled } from "@/lib/featureFlags";
 import { formatMarketingContinueError } from "@/lib/marketingFormErrors";
 import { requestOtp, verifyOtp } from "@/services/otpService";
 import { trackCta } from "@/lib/ctaTracker";
 import { applySeo } from "@/lib/seo";
+import { useStaticPage } from "@/hooks/useStaticPage";
+import { StaticPageDocument } from "@/components/StaticPageDocument";
+import { BlogContent } from "@/lib/blogContent";
+import { DataConsentField, validateDataConsent } from "@/components/marketing/DataConsentField";
+import { cn } from "@/lib/utils";
 import {
   MapPin,
   Clock,
@@ -51,13 +57,46 @@ function CTAModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void })
   const [step, setStep] = useState<"form" | "otp">("form");
   const [otp, setOtp] = useState("");
   const [otpSessionId, setOtpSessionId] = useState<string | null>(null);
+  const [dataConsent, setDataConsent] = useState(false);
+  const [skipOtp, setSkipOtp] = useState(() => isSiteUserLoggedIn());
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const syncAuth = () => {
+      const loggedIn = isSiteUserLoggedIn();
+      setSkipOtp(loggedIn);
+      if (!loggedIn) return;
+      const user = getStoredUser();
+      if (!user) return;
+      setName((prev) => prev || String(user.name || "").trim());
+      setPhone((prev) => prev || String(user.phone || "").replace(/\D/g, "").slice(-10));
+      setDataConsent(true);
+    };
+    syncAuth();
+    window.addEventListener("storage", syncAuth);
+    window.addEventListener(getAuthChangeEventName(), syncAuth);
+    return () => {
+      window.removeEventListener("storage", syncAuth);
+      window.removeEventListener(getAuthChangeEventName(), syncAuth);
+    };
+  }, [isOpen]);
 
   const validate = () => {
     const errs: Record<string, string> = {};
     if (!name.trim()) errs.name = "Name is required";
     if (!/^\d{10}$/.test(phone)) errs.phone = "Phone number must be exactly 10 digits";
+    if (!skipOtp) validateDataConsent(dataConsent, errs);
     setErrors(errs);
     return Object.keys(errs).length === 0;
+  };
+
+  const saveCtaLead = async () => {
+    await submitLead({
+      name: name.trim(),
+      phone,
+      projectInterested: "WhyPropz CTA",
+      location: "Website",
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -66,13 +105,8 @@ function CTAModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void })
     setLoading(true);
     setErrors({});
     try {
-      if (isOtpBypassEnabled()) {
-        await submitLead({
-          name: name.trim(),
-          phone,
-          projectInterested: "WhyPropz CTA",
-          location: "Website",
-        });
+      if (skipOtp || isOtpBypassEnabled()) {
+        await saveCtaLead();
         setSubmitted(true);
         return;
       }
@@ -81,7 +115,7 @@ function CTAModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void })
       setStep("otp");
     } catch (error) {
       console.error("Submit Error:", error);
-      setErrors({ form: formatMarketingContinueError(error, isOtpBypassEnabled()) });
+      setErrors({ form: formatMarketingContinueError(error, skipOtp || isOtpBypassEnabled()) });
     } finally {
       setLoading(false);
     }
@@ -105,18 +139,11 @@ function CTAModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void })
 
     try {
       await verifyOtp(otpSessionId, otp, name.trim());
-
-      await submitLead({
-        name,
-        phone,
-        projectInterested: "WhyPropz CTA",
-        location: "Website",
-      });
-
+      await saveCtaLead();
       setSubmitted(true);
     } catch (error) {
       console.error("OTP Verify Error:", error);
-      setErrors({ otp: "Invalid OTP. Please try again." });
+      setErrors({ otp: error instanceof Error ? error.message : "Invalid OTP. Please try again." });
     } finally {
       setLoading(false);
     }
@@ -163,10 +190,22 @@ function CTAModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void })
                 </div>
                 {errors.phone && <p className="text-xs text-destructive mt-1">{errors.phone}</p>}
               </div>
+              {skipOtp ? (
+                <p className="text-xs text-muted-foreground">
+                  You are signed in — no OTP needed.
+                </p>
+              ) : (
+                <DataConsentField
+                  id="whypropz-consent"
+                  checked={dataConsent}
+                  onCheckedChange={setDataConsent}
+                  error={errors.consent}
+                />
+              )}
               <button type="submit" disabled={loading} className="w-full py-3 rounded-xl bg-primary text-primary-foreground font-semibold text-sm disabled:opacity-60 hover:bg-primary/90 transition-colors">
                 {loading ? (
                   <Loader2 className="h-4 w-4 animate-spin mx-auto" />
-                ) : isOtpBypassEnabled() ? (
+                ) : skipOtp || isOtpBypassEnabled() ? (
                   "Submit"
                 ) : (
                   "Continue with OTP"
@@ -207,21 +246,79 @@ function FAQItem({ question, answer, isOpen, onToggle }: { question: string; ans
   );
 }
 
-export default function WhyPropz() {
-  useEffect(() => {
-    applySeo({
-      title: "Why Propz Realty | Buyer-first Property Advisory",
-      description:
-        "Understand how Propz Realty helps homebuyers compare projects, reduce risk, and book confident site visits with expert guidance.",
-      canonicalUrl: "https://propzrealty.in/why-propz",
-      keywords: ["why propz realty", "property advisory Bengaluru", "home buying guidance"],
-    });
-  }, []);
+/** Keep in sync with server/lib/staticPageDefaults.js — prevents big→small swap when CMS loads. */
+const WHY_PROPZ_HERO_DEFAULTS = {
+  eyebrow: "Trusted by 500+ home buyers",
+  title: "Stop Guessing. Start Buying.",
+  subtitle: "Private property advisory for Bengaluru — clarity before you visit.",
+} as const;
 
+function formatHeroTitle(title: string) {
+  const match = title.match(/^(Stop Guessing\.)\s*(Start .+)$/i);
+  if (match) {
+    return (
+      <>
+        {match[1]}
+        <br />
+        {match[2]}
+      </>
+    );
+  }
+  return title;
+}
+
+export default function WhyPropz() {
+  const { content, layoutMode, blocks, loading, isDraftPreview } = useStaticPage("why-propz");
+
+  if (layoutMode === "blocks" && blocks?.length && content) {
+    return (
+      <StaticPageDocument
+        content={content}
+        layoutMode={layoutMode}
+        blocks={blocks}
+        isDraftPreview={isDraftPreview}
+      />
+    );
+  }
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [openFAQs, setOpenFAQs] = useState<Record<string, boolean>>({});
+  const [fontsReady, setFontsReady] = useState(
+    () => typeof document !== "undefined" && document.fonts?.status === "loaded",
+  );
 
   const toggleFAQ = (key: string) => setOpenFAQs((prev) => ({ ...prev, [key]: !prev[key] }));
+
+  useEffect(() => {
+    let cancelled = false;
+    const mark = () => {
+      if (!cancelled) setFontsReady(true);
+    };
+    if (typeof document === "undefined" || !document.fonts?.ready) {
+      mark();
+      return;
+    }
+    void document.fonts.ready.then(mark);
+    const t = window.setTimeout(mark, 1200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!content) return;
+    applySeo({
+      title: content.seoTitle || content.title || "Why Propz Realty | Buyer-first Property Advisory",
+      description:
+        content.seoDescription ||
+        content.subtitle ||
+        "Understand how Propz Realty helps homebuyers discover verified projects, receive personalized matches, and decide with expert guidance.",
+      canonicalUrl: content.canonicalUrl || "https://propzrealty.in/why-propz",
+      ogImage: content.ogImage || content.heroImageUrl || undefined,
+      robots: content.noindex ? "noindex, nofollow" : undefined,
+      keywords: ["why propz realty", "property advisory Bengaluru", "home buying guidance"],
+    });
+  }, [content]);
 
   const faqData = {
     consultation: [
@@ -241,34 +338,55 @@ export default function WhyPropz() {
     ],
   };
 
+  const heroTitle = content?.title || WHY_PROPZ_HERO_DEFAULTS.title;
+  const heroSubtitle = content?.subtitle || WHY_PROPZ_HERO_DEFAULTS.subtitle;
+  const heroBadge = content?.eyebrow || WHY_PROPZ_HERO_DEFAULTS.eyebrow;
+  // Keep first slide on local asset until CMS finishes — avoids image URL swap resize/flash
+  const slideImages = [
+    { image: (!loading && content?.heroImageUrl) || heroBg, alt: "Why Propz Realty banner 1" },
+    { image: heroAltOne, alt: "Why Propz Realty banner 2" },
+    { image: heroAltTwo, alt: "Why Propz Realty banner 3" },
+  ];
+
   return (
     <div className="min-h-screen bg-mesh">
+      {isDraftPreview ? (
+        <div className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-center text-xs font-semibold text-amber-900">
+          Draft preview — not published
+        </div>
+      ) : null}
       <main>
-        <ImageHeroSlider
-          slides={[
-            {
-              image: heroBg,
-              alt: "Why Propz Realty banner 1",
-            },
-            {
-              image: heroAltOne,
-              alt: "Why Propz Realty banner 2",
-            },
-            {
-              image: heroAltTwo,
-              alt: "Why Propz Realty banner 3",
-            },
-          ]}
-        >
-          <div className="max-w-4xl rounded-3xl border border-white/35 bg-gradient-to-br from-white/20 to-white/5 p-6 md:p-10 shadow-2xl backdrop-blur-xl">
-            <div className="mb-5 inline-flex items-center rounded-full border border-white/40 bg-white/10 px-4 py-1.5 text-xs md:text-sm font-semibold uppercase tracking-widest text-white/90">
-              Trusted by 500+ Bangalore families
+        <ImageHeroSlider slides={slideImages}>
+          {/* Fixed height panel — CMS/font changes cannot resize the glass card */}
+          <div className="flex h-[300px] w-full max-w-3xl flex-col justify-center rounded-3xl border border-white/35 bg-black/40 p-6 shadow-2xl backdrop-blur-md md:h-[320px] md:p-10">
+            <div
+              className={cn(
+                "transition-opacity duration-150",
+                fontsReady ? "opacity-100" : "opacity-0",
+              )}
+            >
+              <div className="mb-4 inline-flex items-center rounded-full border border-white/40 bg-white/10 px-4 py-1.5 text-xs font-semibold uppercase tracking-widest text-white md:text-sm">
+                {heroBadge}
+              </div>
+              <h1 className="font-display text-[2rem] font-bold leading-[1.15] tracking-tight text-white md:text-[2.75rem]">
+                {formatHeroTitle(heroTitle)}
+              </h1>
+              <p className="mt-3 max-w-xl text-base leading-relaxed text-white md:text-lg">{heroSubtitle}</p>
+              <PrimaryCTA
+                onClick={() => setIsModalOpen(true)}
+                className="mt-6 shadow-2xl !bg-white/95 !text-foreground hover:!bg-white"
+              />
             </div>
-            <h1 className="font-display text-4xl md:text-6xl lg:text-7xl font-bold text-white leading-tight mb-6">Stop Guessing.<br />Start Buying.</h1>
-            <p className="text-lg md:text-xl text-white/90 font-body mb-8 max-w-2xl leading-relaxed">Get expert guidance on your Bangalore home purchase. 60 minutes of personalized strategy that could save you lakhs.</p>
-            <PrimaryCTA onClick={() => setIsModalOpen(true)} className="shadow-2xl !bg-white/95 !text-foreground hover:!bg-white" />
           </div>
         </ImageHeroSlider>
+
+        {content?.body?.trim() ? (
+          <section className="bg-background/80 py-10">
+            <div className="container">
+              <BlogContent content={content.body} className="mx-auto max-w-3xl space-y-4 text-muted-foreground" />
+            </div>
+          </section>
+        ) : null}
 
         <Section className="bg-muted/25 backdrop-blur-sm">
           <div className="container">

@@ -39,6 +39,11 @@ export interface AuthUser {
   createdAt?: string;
 }
 
+export type AuthSessionInfo = {
+  user: AuthUser;
+  session?: { mfaVerified?: boolean };
+};
+
 const ADMIN_MFA_TICKET_KEY = "adminMfaTicket";
 
 const notifyAuthChanged = () => {
@@ -88,6 +93,15 @@ export const getStoredUser = (): AuthUser | null => {
   } catch {
     return null;
   }
+};
+
+/** Validates the HttpOnly session cookie against the API (admin routes use MFA flag). */
+export const fetchSessionUser = async (): Promise<AuthSessionInfo> => {
+  const res = await apiClient.get<AuthSessionInfo>("/auth/me");
+  if (!res.data?.user) {
+    throw new Error("Not authenticated");
+  }
+  return res.data;
 };
 
 export const setAdminMfaTicket = (ticket: string) => {

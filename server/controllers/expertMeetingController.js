@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const { isDataConsentProvided } = require('../utils/inputValidation');
 const ExpertMeeting = require('../models/ExpertMeeting');
 const { appendExpertMeetingSheet } = require('../utils/googleSheets');
 const { logUserActivity } = require('../utils/activityLogger');
@@ -173,7 +174,8 @@ const deriveCalendlyData = async (inviteeUri, eventUri, fallbackDate, fallbackTi
       }
     }
   } catch (err) {
-    metadata.calendlyError = err?.message || String(err);
+    console.error('[expert-meeting] Calendly fetch failed:', err?.message || err);
+    metadata.calendlyFetchFailed = true;
   }
 
   return { date, time, meetingLink, metadata };
@@ -181,22 +183,36 @@ const deriveCalendlyData = async (inviteeUri, eventUri, fallbackDate, fallbackTi
 
 const createExpertMeeting = async (req, res, next) => {
   try {
-    const name = String(req.body?.name || '').trim();
-    const phone = normalizePhone(req.body?.phone);
-    const inviteeUri = String(req.body?.calendlyInviteeUri || '').trim();
-    const eventUri = String(req.body?.calendlyEventUri || '').trim();
-    const fallbackMeetingLink = String(req.body?.meetingLink || '').trim();
-    const fallbackDate = String(req.body?.meetingDate || '').trim();
-    const fallbackTime = String(req.body?.meetingTime || '').trim();
+    const { parseExpertMeetingBody } = require('../utils/requestValidation');
+    const parsed = parseExpertMeetingBody(req.body);
+    if (!parsed.ok) {
+      return res.status(400).json({ message: 'Validation failed', errors: parsed.errors });
+    }
 
-    if (!name) return res.status(400).json({ message: 'Name is required' });
-    if (!PHONE_REGEX.test(phone)) return res.status(400).json({ message: 'Phone number must be exactly 10 digits' });
+    const {
+      name,
+      phone,
+      calendlyInviteeUri: inviteeUri,
+      calendlyEventUri: eventUri,
+      meetingLink: fallbackMeetingLink,
+      meetingDate: fallbackDate,
+      meetingTime: fallbackTime,
+      source: bodySource,
+      dataConsent,
+    } = parsed.value;
 
     if (!hasVerifiedLoggedInUser(req, phone)) {
+      if (!dataConsent && !isDataConsentProvided(req.body)) {
+        return res.status(400).json({
+          message: 'You must accept the privacy notice to continue',
+          errors: ['Data processing consent is required'],
+        });
+      }
       const otpProof = requireOtpProof(phone, req);
       if (!otpProof.ok) return res.status(401).json({ message: otpProof.message });
     }
 
+    // Only fetch Calendly when URIs passed allowlist validation.
     const derived = await deriveCalendlyData(
       inviteeUri,
       eventUri,
@@ -221,13 +237,15 @@ const createExpertMeeting = async (req, res, next) => {
       return res.status(409).json({ message: 'Meeting already booked for this phone and time slot' });
     }
 
+    const meetingSource = String(bodySource || SOURCE).trim().slice(0, 120) || SOURCE;
+
     const meeting = await ExpertMeeting.create({
       name,
       phone,
       meetingDate: finalized.date,
       meetingTime: finalized.time,
       meetingLink: derived.meetingLink,
-      source: SOURCE,
+      source: meetingSource,
       calendlyEventUri: eventUri,
       calendlyInviteeUri: inviteeUri,
       metadata: {

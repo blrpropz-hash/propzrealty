@@ -5,6 +5,9 @@ import { processImageSrc } from "@/lib/imageUtils";
 import { toAbsoluteAssetUrl } from "@/lib/absoluteUrl";
 import WhatsAppLeadGate from "@/components/WhatsAppLeadGate";
 import { useState } from "react";
+import { getProjectPublicName } from "@/lib/projectDetailSections";
+import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { getWhatsAppHref, normalizePhoneDigits } from "@/lib/siteSettings";
 
 interface ProjectDetailModalProps {
   project: Project;
@@ -19,18 +22,21 @@ export default function ProjectDetailModal({
   onShortlist,
   isShortlisted,
 }: ProjectDetailModalProps) {
+  const displayName = getProjectPublicName(project);
   const [showWhatsAppGate, setShowWhatsAppGate] = useState(false);
-  const phoneNumber = project.phone || "8951615151";
+  const { contact } = useSiteSettings();
+  const phoneNumber =
+    normalizePhoneDigits(project.phone) ||
+    normalizePhoneDigits(contact.whatsapp) ||
+    normalizePhoneDigits(contact.phonePrimary);
   const brochureAbs = toAbsoluteAssetUrl(project.brochureUrl);
   const costSheetAbs = toAbsoluteAssetUrl(project.costSheetUrl);
   const docLines: string[] = [];
   if (brochureAbs) docLines.push(`Brochure: ${brochureAbs}`);
   if (costSheetAbs) docLines.push(`Cost sheet: ${costSheetAbs}`);
   const docBlock = docLines.length ? `\n\n${docLines.join("\n")}` : "";
-  const whatsappMsg = encodeURIComponent(
-    `Hi Propz Realty, I'm interested in ${project.name}.${docBlock}\n\nPlease share more details.`
-  );
-  const whatsappUrl = `https://wa.me/91${phoneNumber}?text=${whatsappMsg}`;
+  const whatsappMsg = `Hi Propz Realty, I'm interested in ${displayName}.${docBlock}\n\nPlease share more details.`;
+  const whatsappUrl = getWhatsAppHref(phoneNumber, whatsappMsg);
 
   return (
     <div className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto overflow-x-hidden bg-foreground/60 backdrop-blur-sm p-4">
@@ -44,15 +50,19 @@ export default function ProjectDetailModal({
         </button>
 
         {/* Hero Image */}
-        <div className="relative aspect-[16/9] md:aspect-[21/9] overflow-hidden rounded-t-2xl">
-          <img src={processImageSrc(project.image)} alt={project.imageAlt || project.name} className="w-full h-full object-cover" />
+        <div className="relative aspect-[16/9] overflow-hidden rounded-t-2xl md:aspect-[21/9]">
+          <img
+            src={processImageSrc(project.image)}
+            alt={project.imageAlt || displayName}
+            className="h-full w-full object-cover object-center"
+          />
           <div className="absolute inset-0 bg-gradient-to-t from-foreground/50 to-transparent" />
           <div className="absolute bottom-4 left-4 right-4 md:bottom-6 md:left-6">
             <span className="inline-block px-3 py-1 text-xs font-semibold rounded-full bg-primary text-primary-foreground mb-2">
               {project.status}
             </span>
             <h2 className="font-display text-xl md:text-3xl font-bold text-primary-foreground">
-              {project.name}
+              {displayName}
             </h2>
             <p className="text-primary-foreground/80 text-xs md:text-sm mt-1">{project.developer}</p>
           </div>
@@ -68,16 +78,10 @@ export default function ProjectDetailModal({
           </div>
 
           <div className="bg-muted rounded-xl p-3 md:p-4 mb-5 md:mb-6">
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <p className="text-xs md:text-sm text-muted-foreground">Price Range</p>
-                <p className="font-display text-lg md:text-xl font-bold text-primary">{project.priceRange}</p>
-              </div>
-              <div className="text-right">
-                <p className="text-xs md:text-sm text-muted-foreground">Price per sq.ft</p>
-                <p className="font-display text-base md:text-lg font-semibold text-foreground">{project.pricePerSqft}</p>
-              </div>
-            </div>
+            <p className="text-xs md:text-sm text-muted-foreground">Starting Price</p>
+            <p className="font-display text-lg md:text-xl font-bold text-primary">
+              {project.priceRange || "On Request"}
+            </p>
           </div>
 
           <div className="mb-5 md:mb-6">

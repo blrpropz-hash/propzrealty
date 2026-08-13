@@ -1,9 +1,17 @@
 const { Anthropic } = require('@anthropic-ai/sdk');
+const mongoose = require('mongoose');
+const Project = require('../models/Project');
+const {
+  parseAdvisorChatBody,
+  pickAdvisorProjectFields,
+  ADVISOR_LIMITS,
+} = require('../utils/requestValidation');
 
 const MAX_DESCRIPTION = 6000;
 
 /**
  * Strip link-heavy / binary fields; keep text facts for grounded answers.
+ * Kept for tests / legacy callers — prefer pickAdvisorProjectFields from DB docs.
  */
 function sanitizeProjectForAdvisor(raw) {
   if (!raw || typeof raw !== 'object') return {};
@@ -19,6 +27,10 @@ function sanitizeProjectForAdvisor(raw) {
   delete p.seoKeywords;
   delete p.seoTitle;
   delete p.seoDescription;
+  delete p.approvalRemarks;
+  delete p.reviewedByAdmin;
+  delete p.extractedRaw;
+  delete p.submittedByDeveloper;
   if (typeof p.description === 'string' && p.description.length > MAX_DESCRIPTION) {
     p.description = `${p.description.slice(0, MAX_DESCRIPTION)}…`;
   }
@@ -39,24 +51,29 @@ Strict rules:
 PROJECT_DATA_JSON:
 `;
 
-function normalizeMessages(bodyMessages) {
-  if (!Array.isArray(bodyMessages)) return [];
-  const out = [];
-  for (const m of bodyMessages) {
-    const role = m.role === 'assistant' ? 'assistant' : 'user';
-    const content = typeof m.content === 'string' ? m.content : typeof m.text === 'string' ? m.text : '';
-    const trimmed = content.trim();
-    if (!trimmed) continue;
-    out.push({ role, content: trimmed });
+async function loadProjectForAdvisor(projectId, reqUser) {
+  const id = String(projectId || '').trim();
+  const query = mongoose.Types.ObjectId.isValid(id)
+    ? { $or: [{ _id: id }, { slug: id }] }
+    : { slug: id };
+
+  const project = await Project.findOne(query).lean();
+  if (!project) return { ok: false, status: 404, message: 'Project not found' };
+
+  const isAdmin = reqUser && reqUser.role === 'admin';
+  if (!isAdmin && project.isPublished !== true) {
+    return { ok: false, status: 404, message: 'Project not found' };
   }
-  let start = 0;
-  while (start < out.length && out[start].role === 'assistant') start += 1;
-  return out.slice(start, 24);
+
+  return { ok: true, project: pickAdvisorProjectFields(project) };
 }
 
 /**
  * POST /api/advisor/project-chat
- * Body: { project: object, messages: { role, content }[] }
+ * Body: { projectId?: string, project?: { id|_id }, messages: { role, content }[] }
+ *
+ * Trust boundary: project facts are loaded from MongoDB. Client project JSON is
+ * used only to discover an id (compatibility with existing frontend).
  */
 async function projectChat(req, res) {
   const apiKey = String(process.env.ANTHROPIC_API_KEY || '').trim();
@@ -64,18 +81,19 @@ async function projectChat(req, res) {
     return res.status(503).json({ message: 'Project assistant is not configured (missing ANTHROPIC_API_KEY).' });
   }
 
-  const projectRaw = req.body?.project;
-  const messages = normalizeMessages(req.body?.messages);
-
-  if (!projectRaw || typeof projectRaw !== 'object') {
-    return res.status(400).json({ message: 'Invalid project payload' });
-  }
-  if (messages.length === 0) {
-    return res.status(400).json({ message: 'Messages required' });
+  const parsed = parseAdvisorChatBody(req.body);
+  if (!parsed.ok) {
+    return res.status(400).json({ message: 'Validation failed', errors: parsed.errors });
   }
 
-  const project = sanitizeProjectForAdvisor(projectRaw);
-  if (!String(project.name || '').trim()) {
+  const { projectId, messages } = parsed.value;
+  const loaded = await loadProjectForAdvisor(projectId, req.user);
+  if (!loaded.ok) {
+    return res.status(loaded.status).json({ message: loaded.message });
+  }
+
+  const project = loaded.project;
+  if (!String(project.name || project.title || '').trim()) {
     return res.status(400).json({ message: 'Project name required' });
   }
 
@@ -86,6 +104,11 @@ async function projectChat(req, res) {
     return res.status(400).json({ message: 'Project payload could not be serialized' });
   }
 
+  if (projectJson.length > ADVISOR_LIMITS.maxProjectJson) {
+    return res.status(400).json({ message: 'Project data is too large' });
+  }
+
+  // Model / tokens / system prompt are server-controlled only.
   const model = String(process.env.CLAUDE_MODEL || 'claude-3-5-haiku-20241022').trim();
   const maxTokens = Math.min(Math.max(Number(process.env.CLAUDE_MAX_TOKENS) || 1200, 256), 4096);
 
@@ -108,12 +131,13 @@ async function projectChat(req, res) {
     return res.status(200).json({ text: text.trim() });
   } catch (err) {
     const msg = err && err.message ? String(err.message) : 'Assistant request failed';
-    console.error('[advisor/project-chat]', msg);
-    return res.status(502).json({ message: msg.slice(0, 200) });
+    console.error('[advisor/project-chat]', msg.slice(0, 200));
+    return res.status(502).json({ message: 'Assistant request failed' });
   }
 }
 
 module.exports = {
   projectChat,
   sanitizeProjectForAdvisor,
+  loadProjectForAdvisor,
 };

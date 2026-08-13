@@ -1,251 +1,966 @@
-import { useParams, Link, useSearchParams } from "react-router-dom";
-import { getProjectById, getProjects, Project } from "@/services/projectService";
+import {
+  useParams,
+  Link,
+  useSearchParams,
+  useNavigate,
+  useLocation,
+} from "react-router-dom";
+import {
+  getProjectById,
+  getProjects,
+  Project,
+} from "@/services/projectService";
 import { projects as staticProjects } from "@/data/projects";
 import { useCompare } from "@/contexts/CompareContext";
 import { useShortlist } from "@/contexts/ShortlistContext";
-import { useState, useEffect, useRef } from "react";
-import BookVisitModal from "@/components/BookVisitModal";
-import { SiteFooter } from "@/components/layout/SiteFooter";
-import WhatsAppLeadGate from "@/components/WhatsAppLeadGate";
+import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import {
-  MapPin, Building, Scaling, Calendar, Shield, GitCompareArrows,
-  ArrowLeft, Phone, CheckCircle2, Heart, ChevronRight, Home,
-  IndianRupee, Maximize, Users, Star, Sparkles, Share2, ExternalLink,
-  TrendingUp, Video, School, Hospital, Train, Coffee, Trees, Sun, Compass, MessageCircle
+  useState,
+  useEffect,
+  useRef,
+  useMemo,
+  lazy,
+  Suspense,
+  type ReactNode,
+} from "react";
+import type { LucideIcon } from "lucide-react";
+import { cn } from "@/lib/utils";
+import BookVisitModal from "@/components/BookVisitModal";
+import ProjectComparePromo from "@/components/projects/ProjectComparePromo";
+import { isComparePromoEnabled } from "@/lib/featureFlags";
+import FloorPlanLeadModal from "@/components/projects/FloorPlanLeadModal";
+import FloorPlansPricing from "@/components/projects/FloorPlansPricing";
+import ProjectLandingOfferBar from "@/components/projects/ProjectLandingOfferBar";
+import ProjectLandingNav from "@/components/projects/ProjectLandingNav";
+import ProjectLandingHero from "@/components/projects/ProjectLandingHero";
+import ProjectLandingStats from "@/components/projects/ProjectLandingStats";
+import ProjectLandingAbout from "@/components/projects/ProjectLandingAbout";
+import ProjectLandingEnquire from "@/components/projects/ProjectLandingEnquire";
+import ProjectWhyChoose from "@/components/projects/ProjectWhyChoose";
+import ProjectAmenitiesTabs from "@/components/projects/ProjectAmenitiesTabs";
+import ProjectLocationTabs from "@/components/projects/ProjectLocationTabs";
+import {
+  LANDING_INNER,
+  LANDING_PAGE_SHELL,
+  LANDING_SECTION,
+} from "@/lib/projectLandingLayout";
+import ProjectVideoSection from "@/components/projects/ProjectVideoSection";
+import ProjectDeveloperSection from "@/components/projects/ProjectDeveloperSection";
+import ProjectExpertOpinion from "@/components/projects/ProjectExpertOpinion";
+import {
+  buildDeveloperSummaries,
+  getPrimaryDeveloperName,
+  slugifyDeveloperName,
+} from "@/lib/developerDirectory";
+import { SiteFooter } from "@/components/layout/SiteFooter";
+import {
+  MapPin,
+  Shield,
+  GitCompareArrows,
+  ArrowLeft,
+  Phone,
+  Heart,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  Home,
+  Share2,
+  Video,
+  Play,
+  MessageCircle,
+  Search,
+  Download,
 } from "lucide-react";
-import { processImageSrc, processGalleryImages, pickProjectOgImageSource, toAbsoluteOgImageUrl } from "@/lib/imageUtils";
+import { toast } from "@/hooks/use-toast";
+import {
+  clearPendingAuthAction,
+  getPendingAuthAction,
+  setPendingAuthAction,
+} from "@/lib/pendingAuthAction";
+import { getAuthChangeEventName, isSiteUserLoggedIn, getStoredUser } from "@/services/authService";
+import { trackBrochureDownload } from "@/services/brochureDownloadService";
+import { getDeviceType } from "@/lib/deviceType";
+import FloatingFooter from "@/components/FloatingFooter";
+
+const CustomSearchModal = lazy(() => import("@/components/leads/CustomSearchModal"));
+const BrochureReadyModal = lazy(
+  () => import("@/components/projects/BrochureReadyModal"),
+);
+const LoginModal = lazy(() => import("@/components/LoginModal"));
+import { toHeadingTitleCase } from "@/lib/displayText";
+import { FormattedTextBlock, renderFormattedInline } from "@/lib/formattedText";
+import {
+  getSectionLeadClassName,
+  SECTION_CONTENT_DIVIDER_CLASS,
+  SECTION_CONTENT_STACK_CLASS,
+  SECTION_HEADER_ROW_CLASS,
+  SECTION_HEADER_TEXT_CLASS,
+  SECTION_ICON_WRAP_CLASS,
+  SECTION_PANEL_PADDING,
+  SECTION_TITLE_CLASS,
+} from "@/lib/projectSectionTypography";
+import {
+  getFloorPlanGuestMessage,
+  getProjectHeroSubtitle,
+  getProjectHeroTitle,
+  shouldShowHeroSubtitle,
+  getProjectPublicName,
+  resolveSectionCopy,
+  stripProjectMarketingTail,
+} from "@/lib/projectDetailSections";
+import { projectHasVideos } from "@/lib/projectMedia";
+import {
+  resolveProjectFaqs,
+  resolveProjectFaqTopic,
+  type ProjectFaqItem,
+} from "@/lib/projectFaqs";
+import {
+  FALLBACK_PROJECT_FAQ_LINKS,
+  getProjectFaqAnswerLinks,
+  isFaqRouteLink,
+} from "@/lib/projectFaqInterlinks";
+import { normalizePathname } from "@/lib/internalLinks";
+import { findSimilarProjects } from "@/lib/projectSimilar";
+import {
+  PROJECT_SECTION_SCROLL_OFFSET_PX,
+  resolveProjectSectionId,
+  scrollToProjectSection,
+} from "@/lib/inPageNav";
+import {
+  buildOrganizationJsonLd,
+  getOrganizationId,
+} from "@/lib/organizationSchema";
+import { buildCanonicalUrl, getSiteOrigin } from "@/lib/siteUrl";
+import { getWhatsAppHref } from "@/lib/siteSettings";
+import {
+  processImageSrc,
+  processGalleryImages,
+  pickProjectOgImageSource,
+  toAbsoluteOgImageUrl,
+} from "@/lib/imageUtils";
 import { toAbsoluteAssetUrl } from "@/lib/absoluteUrl";
 import { applyJsonLd, applySeo, resetFavicon } from "@/lib/seo";
 import { getProjectUrl } from "@/lib/projectUrl";
 import { trackCta } from "@/lib/ctaTracker";
-import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
+import { projectToMetaContext } from "@/lib/metaPixel";
+import { trackViewContentSuccess } from "@/lib/metaEvents";
+import {
+  setMetaPageContext,
+  setMetaPathInterest,
+  parsePathInterest,
+} from "@/lib/metaPageInterest";
+import { getProjectStoredLatLng, parseGoogleMapLocation } from "@/lib/mapLocation";
+import { getNearbyPlaces } from "@/lib/projectNearbyPlaces";
+import { getResolvedProjectPage, blockCopy, isBlockTypeEnabled } from "@/cms/resolveProjectPageClient";
+import type { ResolvedProjectPage } from "@/cms/types";
+import { isMasterPlanVisible } from "@/cms/types";
 
-type NearbyCategory = {
-  label: string;
-  icon: typeof School;
-  places: string[];
-};
+/** White panels on cream page — clear hierarchy without extra section colors. */
+const DETAIL_PANEL =
+  "rounded-xl border border-border/60 bg-card text-card-foreground shadow-sm";
 
-const NEARBY_PLACE_PRESETS: Array<{
-  keywords: string[];
-  categories: NearbyCategory[];
-}> = [
-  {
-    keywords: ["whitefield", "kadugodi"],
-    categories: [
-      { label: "Schools", icon: School, places: ["Vydehi School of Excellence", "Delhi Public School Whitefield", "Glentree Academy"] },
-      { label: "Hospitals", icon: Hospital, places: ["Manipal Hospital Whitefield", "Vydehi Hospital", "Sri Sathya Sai Hospital"] },
-      { label: "Metro / Bus", icon: Train, places: ["Whitefield (Kadugodi) Metro", "Hopefarm Channasandra Metro", "ITPL Bus Stop"] },
-      { label: "Restaurants", icon: Coffee, places: ["Windmills Craftworks", "The Whitefield Arms", "Biergarten Whitefield"] },
-      { label: "Parks", icon: Trees, places: ["Inner Circle Park", "Nallurhalli Lake Park", "Forum Neighbourhood greens"] },
-    ],
-  },
-  {
-    keywords: ["sarjapur", "bellandur", "hsr"],
-    categories: [
-      { label: "Schools", icon: School, places: ["Oakridge International School", "Harvest International School", "Delhi Public School East"] },
-      { label: "Hospitals", icon: Hospital, places: ["Motherhood Hospital Sarjapur", "Columbia Asia Sarjapur Road", "Sakra World Hospital"] },
-      { label: "Metro / Bus", icon: Train, places: ["Bellandur Bus Depot", "HSR Layout BDA Complex", "Upcoming Carmelaram Metro access"] },
-      { label: "Restaurants", icon: Coffee, places: ["Rural Blues", "Zoey's", "Byg Brewski Sarjapur Road"] },
-      { label: "Parks", icon: Trees, places: ["Kaikondrahalli Lake", "Agara Lake Trail", "HSR Sector Parks"] },
-    ],
-  },
-  {
-    keywords: ["electronic city", "electronics city"],
-    categories: [
-      { label: "Schools", icon: School, places: ["Treamis World School", "VIBGYOR Electronic City", "Candor International School"] },
-      { label: "Hospitals", icon: Hospital, places: ["Narayana Health City", "Mazumdar Shaw Medical Center", "Cloudnine Electronic City"] },
-      { label: "Metro / Bus", icon: Train, places: ["Electronic City Metro", "Infosys Avenue Bus Stop", "Wipro Gate Bus Stop"] },
-      { label: "Restaurants", icon: Coffee, places: ["46 Ounces Brewgarden", "The Big Barbeque", "Republic of Noodles"] },
-      { label: "Parks", icon: Trees, places: ["Hebbagodi Lake Park", "Velankani Tech Park greens", "Neotown Central Park"] },
-    ],
-  },
-  {
-    keywords: ["hebbal", "yelahanka", "airport", "devanahalli"],
-    categories: [
-      { label: "Schools", icon: School, places: ["Canadian International School", "Vidyashilp Academy", "Stonehill International School"] },
-      { label: "Hospitals", icon: Hospital, places: ["Aster CMI Hospital", "Baptist Hospital", "Manipal Hospital Hebbal"] },
-      { label: "Metro / Bus", icon: Train, places: ["Hebbal BMTC hub", "Yelahanka Railway Junction", "Airport KIA shuttle access"] },
-      { label: "Restaurants", icon: Coffee, places: ["Esteem Mall dining", "The Hebbal Cafe", "Taj Bangalore restaurants"] },
-      { label: "Parks", icon: Trees, places: ["Hebbal Lake Park", "Jakkur Lake", "Yelahanka Kere trail"] },
-    ],
-  },
-  {
-    keywords: ["kanakapura", "jp nagar", "bannerghatta", "rr nagar", "mysore road"],
-    categories: [
-      { label: "Schools", icon: School, places: ["National Public School JP Nagar", "Jyothy Kendriya Vidyalaya", "Sherwood High"] },
-      { label: "Hospitals", icon: Hospital, places: ["Fortis Bannerghatta", "Apollo Cradle JP Nagar", "BGS Gleneagles Global Hospital"] },
-      { label: "Metro / Bus", icon: Train, places: ["Yelachenahalli Metro", "RV Road Metro", "Nayandahalli Metro"] },
-      { label: "Restaurants", icon: Coffee, places: ["The Pump House", "Brahma Brews", "Stories Bar & Kitchen"] },
-      { label: "Parks", icon: Trees, places: ["JP Park pockets", "Turahalli Forest trail", "Bannerghatta Biological Park access"] },
-    ],
-  },
-];
+/** Sticky section nav — landing-style short labels */
+const PROJECT_DETAIL_SECTIONS = [
+  { id: "about", label: "Overview" },
+  { id: "unit-configuration", label: "Floor Plans" },
+  { id: "amenities", label: "Amenities" },
+  { id: "location", label: "Location" },
+  { id: "faq", label: "FAQ" },
+] as const;
 
-function getNearbyPlaces(area?: string, location?: string): NearbyCategory[] {
-  const lookupValue = `${area || ""} ${location || ""}`.toLowerCase();
-  const preset = NEARBY_PLACE_PRESETS.find(({ keywords }) => keywords.some((keyword) => lookupValue.includes(keyword)));
+/** Header (3.5–4rem) + sticky section nav — anchor targets sit below both */
+const SECTION_SCROLL_MT = "scroll-mt-[7.75rem] md:scroll-mt-[8.5rem]";
 
-  if (preset) {
-    return preset.categories;
+const FAQ_IN_PAGE_LINK_CLASS =
+  "font-semibold text-primary underline-offset-2 hover:underline";
+
+function ProjectFaqInPageLink({
+  sectionId,
+  children,
+}: {
+  sectionId: string;
+  children: ReactNode;
+}) {
+  return (
+    <a
+      href={`#${sectionId}`}
+      className={FAQ_IN_PAGE_LINK_CLASS}
+      onClick={(e) => {
+        e.preventDefault();
+        scrollToProjectSection(sectionId);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+function ProjectFaqAnswerContent({
+  faq,
+  showDeveloperSection,
+}: {
+  faq: ProjectFaqItem;
+  showDeveloperSection: boolean;
+}) {
+  const topic = resolveProjectFaqTopic(faq);
+  let links = getProjectFaqAnswerLinks(topic, { showDeveloperSection });
+  if (!links.length && !topic) {
+    links = FALLBACK_PROJECT_FAQ_LINKS;
   }
 
-  const placeLabel = area || location || "the project location";
+  if (!links.length) return <>{faq.answer}</>;
 
-  return [
-    { label: "Schools", icon: School, places: [`Leading schools around ${placeLabel}`, `Popular preschool options near ${placeLabel}`, `Daily school bus routes in the locality`] },
-    { label: "Hospitals", icon: Hospital, places: [`Nearby multispeciality hospitals`, `24x7 clinics around ${placeLabel}`, `Emergency care within a short drive`] },
-    { label: "Metro / Bus", icon: Train, places: [`Closest metro and BMTC connections`, `Key commuter junctions near ${placeLabel}`, `Main road access for daily travel`] },
-    { label: "Restaurants", icon: Coffee, places: [`Local cafes and family dining spots`, `Popular delivery hubs near ${placeLabel}`, `Weekend food options in the neighbourhood`] },
-    { label: "Parks", icon: Trees, places: [`Walking parks in and around ${placeLabel}`, `Open green pockets nearby`, `Lakeside or recreation spots in the zone`] },
-  ];
+  const prefix = links.length === 1 ? "See " : "See also ";
+
+  return (
+    <>
+      {renderFormattedInline(faq.answer.replace(/\n/g, " "))}{" "}
+      <span>
+        {prefix}
+        {links.map((link, index) => (
+          <span key={isFaqRouteLink(link) ? link.to : link.sectionId}>
+            {index > 0 && (index === links.length - 1 ? " and " : ", ")}
+            {isFaqRouteLink(link) ? (
+              <Link to={link.to} className={FAQ_IN_PAGE_LINK_CLASS}>
+                {link.label}
+              </Link>
+            ) : (
+              <ProjectFaqInPageLink sectionId={link.sectionId}>
+                {link.label}
+              </ProjectFaqInPageLink>
+            )}
+          </span>
+        ))}
+        .
+      </span>
+    </>
+  );
 }
 
-type FloorRoom = {
+function ProjectSectionNav({ projectName }: { projectName: string }) {
+  const links = PROJECT_DETAIL_SECTIONS;
+  const [activeId, setActiveId] = useState<string>(links[0]?.id ?? "about");
+
+  useEffect(() => {
+    setActiveId(links[0]?.id ?? "about");
+  }, [links]);
+
+  useEffect(() => {
+    const sectionEls = links
+      .map(({ id }) => document.getElementById(id))
+      .filter((el): el is HTMLElement => Boolean(el));
+
+    if (!sectionEls.length) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
+        const id = visible[0]?.target?.id;
+        if (id) setActiveId(id);
+      },
+      {
+        rootMargin: `-${PROJECT_SECTION_SCROLL_OFFSET_PX}px 0px -58% 0px`,
+        threshold: [0.05, 0.15, 0.35],
+      },
+    );
+
+    sectionEls.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, [links]);
+
+  const scrollToSection = (id: string) => {
+    scrollToProjectSection(id);
+    setActiveId(id);
+  };
+
+  return (
+    <nav
+      aria-label={`${projectName} — on this page`}
+      className="sticky top-[180px] z-40 mb-6 px-1 sm:px-0 md:mb-8"
+    >
+      <div
+        className={cn(
+          "mx-auto max-w-full rounded-2xl border border-border/80 bg-card/95 p-1 shadow-sm backdrop-blur-md",
+          "md:w-fit md:p-1.5",
+        )}
+      >
+        <ul
+          className={cn(
+            "scrollbar-hide flex list-none items-center gap-0.5 overflow-x-auto overscroll-x-contain px-0.5",
+            "[-webkit-overflow-scrolling:touch]",
+            "md:justify-center md:gap-1 md:overflow-visible md:px-1 md:py-0.5",
+          )}
+        >
+          {links.map(({ id, label }) => {
+            const isActive = activeId === id;
+            return (
+              <li key={id} className="shrink-0">
+                <a
+                  href={`#${id}`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    scrollToSection(id);
+                  }}
+                  aria-current={isActive ? "location" : undefined}
+                  className={cn(
+                    "relative flex min-h-10 items-center justify-center whitespace-nowrap rounded-xl px-3.5 py-2.5 text-xs font-medium transition-colors duration-150 font-body",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                    "sm:min-h-11 sm:px-4 sm:py-2.5 sm:text-sm",
+                    "md:px-4 md:py-3",
+                    isActive
+                      ? "bg-primary/10 text-foreground shadow-sm ring-1 ring-primary/25"
+                      : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+                  )}
+                >
+                  {label}
+                </a>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </nav>
+  );
+}
+
+function ProjectDetailSection({
+  id,
+  title,
+  icon: Icon,
+  lead,
+  body,
+  bodyAfterChildren = false,
+  contentFirst = false,
+  preserveTitleCase = false,
+  children,
+  unboxed = false,
+  className,
+}: {
   id: string;
-  label: string;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  use: string;
-};
+  title: string;
+  icon: LucideIcon;
+  lead?: string;
+  /** Admin SEO paragraphs (below subheading, above or below section content). */
+  body?: string;
+  /** Render section paragraphs after children (e.g. floor plans). */
+  bodyAfterChildren?: boolean;
+  /** Render lead + body after main content (map/gallery/grid first). */
+  contentFirst?: boolean;
+  /** When true, show admin heading exactly (no auto title-case). */
+  preserveTitleCase?: boolean;
+  children: ReactNode;
+  unboxed?: boolean;
+  className?: string;
+}) {
+  const headingText = preserveTitleCase ? title : toHeadingTitleCase(title);
+  const headingId = `${id}-heading`;
+  const hasIntroCopy = Boolean(
+    !contentFirst && (lead?.trim() || (!bodyAfterChildren && body?.trim())),
+  );
 
-const FLOOR_PLAN_PRESETS: Record<string, FloorRoom[]> = {
-  apartment: [
-    { id: "living", label: "Living", x: 4, y: 8, w: 38, h: 36, use: "Primary day-use zone" },
-    { id: "kitchen", label: "Kitchen", x: 44, y: 8, w: 23, h: 23, use: "Open kitchen + utility" },
-    { id: "bed1", label: "Bed 1", x: 69, y: 8, w: 27, h: 36, use: "Master bedroom" },
-    { id: "bed2", label: "Bed 2", x: 44, y: 33, w: 24, h: 30, use: "Secondary bedroom" },
-    { id: "dining", label: "Dining", x: 4, y: 46, w: 38, h: 17, use: "Family dining zone" },
-    { id: "balcony", label: "Balcony", x: 69, y: 46, w: 27, h: 17, use: "Outdoor usable space" },
-  ],
-  villa: [
-    { id: "living", label: "Living", x: 4, y: 8, w: 35, h: 28, use: "Double-height living" },
-    { id: "family", label: "Family", x: 41, y: 8, w: 28, h: 28, use: "Family lounge" },
-    { id: "kitchen", label: "Kitchen", x: 71, y: 8, w: 25, h: 28, use: "Kitchen + store" },
-    { id: "bed1", label: "Bed 1", x: 4, y: 38, w: 30, h: 24, use: "Ground bedroom" },
-    { id: "bed2", label: "Bed 2", x: 36, y: 38, w: 30, h: 24, use: "Upper bedroom" },
-    { id: "garden", label: "Garden", x: 68, y: 38, w: 28, h: 24, use: "Outdoor private space" },
-  ],
-  plot: [
-    { id: "entry", label: "Entry", x: 4, y: 8, w: 20, h: 22, use: "Main access / parking" },
-    { id: "core", label: "Buildable Core", x: 26, y: 8, w: 48, h: 54, use: "Ideal building envelope" },
-    { id: "setback", label: "Setback", x: 76, y: 8, w: 20, h: 54, use: "Mandatory clearance" },
-    { id: "open", label: "Open Yard", x: 4, y: 32, w: 20, h: 30, use: "Landscape / utility" },
-  ],
-};
+  if (unboxed) {
+    return (
+      <section
+        id={id}
+        aria-labelledby={headingId}
+        className={cn(SECTION_SCROLL_MT, className)}
+      >
+        <h2 id={headingId} className="sr-only">
+          {headingText}
+        </h2>
+        {children}
+      </section>
+    );
+  }
 
-function getFloorPlanRooms(type?: string): FloorRoom[] {
-  const key = (type || "apartment").toLowerCase();
-  if (key.includes("villa")) return FLOOR_PLAN_PRESETS.villa;
-  if (key.includes("plot")) return FLOOR_PLAN_PRESETS.plot;
-  return FLOOR_PLAN_PRESETS.apartment;
+  return (
+    <section
+      id={id}
+      aria-labelledby={headingId}
+      className={cn(SECTION_SCROLL_MT, className)}
+    >
+      <div className={cn(DETAIL_PANEL, SECTION_PANEL_PADDING, "w-full")}>
+        <header className={SECTION_HEADER_ROW_CLASS}>
+          <div className={SECTION_ICON_WRAP_CLASS} aria-hidden>
+            <Icon className="h-5 w-5 text-primary sm:h-6 sm:w-6" />
+          </div>
+          <div className={SECTION_HEADER_TEXT_CLASS}>
+            <h2 id={headingId} className={SECTION_TITLE_CLASS}>
+              {headingText}
+            </h2>
+            {!contentFirst && lead?.trim() ? (
+              <p
+                className={cn(
+                  getSectionLeadClassName(lead),
+                  "whitespace-pre-line",
+                )}
+              >
+                {renderFormattedInline(lead)}
+              </p>
+            ) : null}
+          </div>
+        </header>
+        <div
+          className={cn(
+            "w-full",
+            SECTION_CONTENT_STACK_CLASS,
+            hasIntroCopy ? SECTION_CONTENT_DIVIDER_CLASS : "mt-4 sm:mt-4.5",
+          )}
+        >
+          {!contentFirst && !bodyAfterChildren && body?.trim() ? (
+            <FormattedTextBlock text={body} />
+          ) : null}
+          {children}
+          {contentFirst && (lead?.trim() || body?.trim()) ? (
+            <div className="space-y-3 border-t border-border/35 pt-4 sm:pt-5">
+              {lead?.trim() ? (
+                <p
+                  className={cn(
+                    getSectionLeadClassName(lead),
+                    "whitespace-pre-line",
+                  )}
+                >
+                  {renderFormattedInline(lead)}
+                </p>
+              ) : null}
+              {body?.trim() ? <FormattedTextBlock text={body} /> : null}
+            </div>
+          ) : null}
+          {!contentFirst && bodyAfterChildren && body?.trim() ? (
+            <div className="border-t border-border/35 pt-4 sm:pt-5">
+              <FormattedTextBlock text={body} />
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </section>
+  );
 }
 
-function getSunlightHint(location?: string): { direction: string; note: string } {
-  const raw = (location || "bengaluru").toLowerCase();
-  const hash = Array.from(raw).reduce((acc, c) => acc + c.charCodeAt(0), 0);
-  const dirs = ["East", "South-East", "South", "West", "North-East"];
-  const direction = dirs[hash % dirs.length];
+function ProjectSubheading({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <h3
+      className={cn(
+        "font-display text-lg font-bold text-foreground md:text-xl",
+        className,
+      )}
+    >
+      {children}
+    </h3>
+  );
+}
+
+function ProjectFaqItem({
+  question,
+  answer,
+  isOpen,
+  onToggle,
+  answerId,
+}: {
+  question: string;
+  answer: ReactNode;
+  isOpen: boolean;
+  onToggle: () => void;
+  answerId: string;
+}) {
+  const questionId = `${answerId}-q`;
+
+  return (
+    <article className="border-b border-[#e0d4c8]">
+      <h3 id={questionId} className="m-0">
+        <button
+          type="button"
+          id={answerId}
+          aria-expanded={isOpen}
+          aria-controls={`${answerId}-panel`}
+          onClick={onToggle}
+          className="flex w-full items-start justify-between gap-4 py-4 text-left sm:py-5"
+        >
+          <span className="font-display text-[1.02rem] font-semibold leading-snug text-foreground sm:text-[1.08rem]">
+            {question}
+          </span>
+          <span
+            className={cn(
+              "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center text-primary transition",
+              isOpen && "rotate-180",
+            )}
+            aria-hidden
+          >
+            <ChevronDown className="h-4 w-4" />
+          </span>
+        </button>
+      </h3>
+      <div
+        id={`${answerId}-panel`}
+        role="region"
+        aria-labelledby={questionId}
+        hidden={!isOpen}
+        className={cn(!isOpen && "hidden")}
+      >
+        <div className="pb-5 font-body text-[0.95rem] leading-[1.6] text-muted-foreground sm:pb-6">
+          {answer}
+        </div>
+      </div>
+    </article>
+  );
+}
+
+/** Overlay CMS block copy (title/lead/body) onto a legacy-resolved section, when the project has a published block layout. */
+function withCmsBlockCopy<T extends { title: string; titleIsCustom: boolean; lead?: string; leadIsCustom: boolean; body?: string }>(
+  section: T | null,
+  resolved: ResolvedProjectPage | null,
+  blockType: string,
+): T | null {
+  if (!section || !resolved || resolved.mode !== "blocks") return section;
+  const override = blockCopy(resolved, blockType);
+  if (!override.title && !override.lead && !override.body) return section;
   return {
-    direction,
-    note: `${direction} facing side gets stronger daylight; balance it with curtains and ventilation for thermal comfort.`,
+    ...section,
+    title: override.title || section.title,
+    titleIsCustom: override.title ? true : section.titleIsCustom,
+    lead: override.lead ?? section.lead,
+    leadIsCustom: override.lead ? true : section.leadIsCustom,
+    body: override.body ?? section.body,
   };
 }
 
 export default function ProjectDetail() {
   const { id, slug } = useParams();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { contact, branding } = useSiteSettings();
   const fallbackProjectId = searchParams.get("pid") || "";
   const routeIdentifier = slug || id || "";
   const projectLookupKey = fallbackProjectId || routeIdentifier;
-  const staticProjectInitial =
-    projectLookupKey
-      ? staticProjects.find(
-          (p) =>
-            p.id === projectLookupKey ||
-            p.name.toLowerCase().replace(/\s+/g, "-") === String(routeIdentifier || "").toLowerCase(),
-        ) || null
-      : null;
 
-  const [project, setProject] = useState<Project | null>(staticProjectInitial);
-  const [allProjects, setAllProjects] = useState<Project[]>(staticProjects as Project[]);
-  const [loading, setLoading] = useState(!staticProjectInitial);
-  const { addToCompare, removeFromCompare, isInCompare } = useCompare();
-  const { isShortlisted, toggleShortlist: toggleProjectShortlist } = useShortlist();
+  const [project, setProject] = useState<Project | null>(null);
+  const [allProjects, setAllProjects] = useState<Project[]>(
+    staticProjects as Project[],
+  );
+  const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState("");
+  const { addToCompare, removeFromCompare, isInCompare, compareList } =
+    useCompare();
+  const { isShortlisted, toggleShortlist: toggleProjectShortlist } =
+    useShortlist();
   const [showBookVisit, setShowBookVisit] = useState(false);
-  const [showWhatsAppGate, setShowWhatsAppGate] = useState(false);
-  const [showShareWhatsAppGate, setShowShareWhatsAppGate] = useState(false);
-  const [activeTab, setActiveTab] = useState<"overview" | "configuration" | "amenities" | "gallery" | "location" | "virtualtour">("overview");
-  const [selectedImage, setSelectedImage] = useState<number | null>(null);
+  const [showCustomSearch, setShowCustomSearch] = useState(false);
+  const [showBrochureReady, setShowBrochureReady] = useState(false);
+  const [showLoginModal, setShowLoginModal] = useState(false);
+  const [showBrochureLoginModal, setShowBrochureLoginModal] = useState(false);
+  const [loginModalContext, setLoginModalContext] = useState<
+    "save" | "brochure"
+  >("brochure");
+  const scrollBrochureLoginTriggeredRef = useRef(false);
+  const [openFaqs, setOpenFaqs] = useState<Record<string, boolean>>({
+    price: true,
+  });
   const [tourPan, setTourPan] = useState(50);
   const [isTourDragging, setIsTourDragging] = useState(false);
   const [tourDragStartX, setTourDragStartX] = useState(0);
   const [tourPanStart, setTourPanStart] = useState(50);
-  const [selectedRoomId, setSelectedRoomId] = useState("living");
   const similarScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const displayName = useMemo(
+    () => (project ? getProjectPublicName(project) : ""),
+    [project?.name, project?.publicDisplayName],
+  );
+  const heroTitle = useMemo(
+    () => (project ? getProjectHeroTitle(project) : ""),
+    [project?.name, project?.publicDisplayName, project?.heroTitle],
+  );
+  const heroSubtitle = useMemo(
+    () => (project ? getProjectHeroSubtitle(project) : ""),
+    [project?.sizes, project?.area, project?.location],
+  );
+  const showHeroSubtitle = useMemo(
+    () =>
+      project
+        ? shouldShowHeroSubtitle(project, heroTitle) && Boolean(heroSubtitle)
+        : false,
+    [project, heroTitle, heroSubtitle],
+  );
+  const heroTitleIsLong = heroTitle.length > 52 || heroTitle.includes("|");
+
+  const resolved = useMemo(
+    () => (project ? getResolvedProjectPage(project) : null),
+    [project],
+  );
+
+  const navLinks = useMemo(() => {
+    if (!resolved || resolved.mode !== "blocks" || !resolved.nav?.length) return undefined;
+    const links = resolved.nav
+      .filter((n) => n.enabled !== false && n.targetSectionId)
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+      .map((n) => ({ id: n.targetSectionId, label: n.label }));
+    return links.length ? links : undefined;
+  }, [resolved]);
+
+  const offerBarTitle = useMemo(() => {
+    if (!resolved || resolved.mode !== "blocks") return undefined;
+    return blockCopy(resolved, "offerBar").title;
+  }, [resolved]);
+
+  const mapQuery = useMemo(() => {
+    if (!project) return "Bengaluru";
+    const coords = getProjectStoredLatLng(project);
+    if (coords) return `${coords.lat},${coords.lng}`;
+    if (project.locationLink) {
+      const parsed = parseGoogleMapLocation(project.locationLink);
+      if (parsed.location.trim()) return parsed.location.trim();
+    }
+    const fallback = (project.location || project.area || "Bengaluru").trim();
+    return fallback || "Bengaluru";
+  }, [project?.latitude, project?.longitude, project?.locationLink, project?.location, project?.area, project?.slug]);
+
+  const mapsHref = useMemo(() => {
+    if (!project) return undefined;
+    const link = String(project.locationLink || "").trim();
+    if (link) return link;
+    const coords = getProjectStoredLatLng(project);
+    if (coords) {
+      return `https://www.google.com/maps/search/?api=1&query=${coords.lat},${coords.lng}`;
+    }
+    return undefined;
+  }, [project?.locationLink, project?.latitude, project?.longitude, project?.slug]);
+
+  const sectionAbout = useMemo(
+    () => (project ? withCmsBlockCopy(resolveSectionCopy(project, "about"), resolved, "about") : null),
+    [project, resolved],
+  );
+  const sectionUnit = useMemo(
+    () =>
+      project
+        ? withCmsBlockCopy(resolveSectionCopy(project, "unitConfiguration"), resolved, "floorPlans")
+        : null,
+    [project, resolved],
+  );
+  const sectionAmenities = useMemo(
+    () =>
+      project ? withCmsBlockCopy(resolveSectionCopy(project, "amenities"), resolved, "amenities") : null,
+    [project, resolved],
+  );
+  const sectionLocation = useMemo(
+    () =>
+      project ? withCmsBlockCopy(resolveSectionCopy(project, "location"), resolved, "location") : null,
+    [project, resolved],
+  );
+  const sectionFaq = useMemo(
+    () => (project ? withCmsBlockCopy(resolveSectionCopy(project, "faq"), resolved, "faq") : null),
+    [project, resolved],
+  );
+  const sectionVideos = useMemo(
+    () => (project ? withCmsBlockCopy(resolveSectionCopy(project, "videos"), resolved, "video") : null),
+    [project, resolved],
+  );
+  const sectionVirtualTour = useMemo(
+    () => (project ? resolveSectionCopy(project, "virtualTour") : null),
+    [project],
+  );
+  const sectionExpert = useMemo(
+    () =>
+      project
+        ? withCmsBlockCopy(resolveSectionCopy(project, "expertOpinion"), resolved, "expertOpinion")
+        : null,
+    [project, resolved],
+  );
+  const sectionSimilar = useMemo(
+    () =>
+      project
+        ? withCmsBlockCopy(resolveSectionCopy(project, "similarProjects"), resolved, "similarProjects")
+        : null,
+    [project, resolved],
+  );
+  const sectionDeveloper = useMemo(
+    () =>
+      project ? withCmsBlockCopy(resolveSectionCopy(project, "developer"), resolved, "developer") : null,
+    [project, resolved],
+  );
+
+  const showHighlights = !resolved || isBlockTypeEnabled(resolved, "highlights");
+  const showFloorPlans = !resolved || isBlockTypeEnabled(resolved, "floorPlans");
+  const showMasterPlanBlock = !resolved || isBlockTypeEnabled(resolved, "masterPlan");
+  const showAboutBlock = !resolved || isBlockTypeEnabled(resolved, "about");
+  const showWhyChooseBlock = !resolved || isBlockTypeEnabled(resolved, "whyChoose");
+  const showAmenitiesBlock = !resolved || isBlockTypeEnabled(resolved, "amenities");
+  const showLocationBlock = !resolved || isBlockTypeEnabled(resolved, "location");
+  const showVideoBlock = !resolved || isBlockTypeEnabled(resolved, "video");
+  const showDeveloperBlock = !resolved || isBlockTypeEnabled(resolved, "developer");
+  const showExpertOpinionBlock = !resolved || isBlockTypeEnabled(resolved, "expertOpinion");
+  const showFaqBlock = !resolved || isBlockTypeEnabled(resolved, "faq");
+  const showSimilarBlock = !resolved || isBlockTypeEnabled(resolved, "similarProjects");
 
   useEffect(() => {
     const fetchData = async () => {
+      setLoading(true);
+      setFetchError("");
+
+      const lookupKeys = [fallbackProjectId, slug, id, projectLookupKey].filter(
+        (k, i, arr): k is string =>
+          Boolean(k && typeof k === "string" && arr.indexOf(k) === i),
+      );
+
       try {
-        if (projectLookupKey) {
-          const projectData = await getProjectById(projectLookupKey);
-          if (projectData) {
-            setProject(projectData);
+        let apiProject: Project | null = null;
+        for (const key of lookupKeys) {
+          try {
+            const projectData = await getProjectById(key);
+            if (
+              projectData &&
+              (projectData._id || projectData.id || projectData.name)
+            ) {
+              apiProject = projectData;
+              break;
+            }
+          } catch {
+            /* try next key */
           }
         }
-        const allData = await getProjects();
-        if (allData && allData.length > 0) {
-          setAllProjects(allData);
+
+        if (apiProject) {
+          setProject(apiProject);
+          const expectedPath = getProjectUrl(apiProject);
+          const currentPath = `${window.location.pathname}${window.location.search}`;
+          if (
+            expectedPath &&
+            normalizePathname(expectedPath.split("?")[0]) !==
+              normalizePathname(currentPath.split("?")[0])
+          ) {
+            const hash = window.location.hash || "";
+            navigate(`${expectedPath}${hash}`, { replace: true });
+          }
         } else {
-          setAllProjects(staticProjects as Project[]);
+          setProject(null);
+          if (lookupKeys.length) {
+            setFetchError("Project not found or not published yet.");
+          }
         }
       } catch (error) {
         console.error("Error fetching project:", error);
-        // Fallback to static data
-        if (projectLookupKey) {
-          const staticProject = staticProjects.find(
-            (p) =>
-              p.id === projectLookupKey ||
-              p.name.toLowerCase().replace(/\s+/g, "-") === String(routeIdentifier || "").toLowerCase(),
-          );
-          if (staticProject) {
-            setProject(staticProject as Project);
-          }
-        }
-        setAllProjects(staticProjects as Project[]);
+        setProject(null);
+        setFetchError("Could not load project. Please refresh.");
       } finally {
         setLoading(false);
       }
     };
-    fetchData();
-  }, [routeIdentifier, projectLookupKey]);
+    void fetchData();
+  }, [
+    routeIdentifier,
+    projectLookupKey,
+    fallbackProjectId,
+    slug,
+    id,
+    navigate,
+  ]);
+
+  useEffect(() => {
+    if (!project) return;
+    let cancelled = false;
+    const loadSimilarPool = async () => {
+      try {
+        const allData = await getProjects();
+        if (cancelled) return;
+        if (allData && allData.length > 0) {
+          setAllProjects(allData);
+        }
+      } catch {
+        if (!cancelled) setAllProjects(staticProjects as Project[]);
+      }
+    };
+    void loadSimilarPool();
+    return () => {
+      cancelled = true;
+    };
+  }, [project?.id, project?._id]);
+
+  const viewContentTrackedRef = useRef<string>("");
+
+  useEffect(() => {
+    if (!project) return;
+    const projectKey = String(project.id || project._id || project.name || "");
+    if (!projectKey || viewContentTrackedRef.current === projectKey) return;
+    viewContentTrackedRef.current = projectKey;
+    const ctx = projectToMetaContext(project)!;
+    setMetaPageContext(ctx);
+    setMetaPathInterest({
+      ...parsePathInterest(window.location.pathname),
+      pageType: "project_detail",
+      projectId: ctx.id,
+      projectName: ctx.name,
+      locality: ctx.area || ctx.location,
+      propertyType: ctx.type,
+    });
+    trackViewContentSuccess(ctx);
+    return () => {
+      setMetaPageContext(undefined);
+    };
+  }, [project]);
+
+  useEffect(() => {
+    if (!project || loading) return;
+    if (isSiteUserLoggedIn()) return;
+
+    const projectKey = String(project.id || project._id || project.slug || "");
+    const storageKey = `propz_scroll_brochure_login_${projectKey}`;
+    if (sessionStorage.getItem(storageKey) === "1") return;
+
+    scrollBrochureLoginTriggeredRef.current = false;
+
+    const onScroll = () => {
+      if (scrollBrochureLoginTriggeredRef.current) return;
+      const doc = document.documentElement;
+      const maxScroll = doc.scrollHeight - window.innerHeight;
+      if (maxScroll <= 80) return;
+      const ratio = window.scrollY / maxScroll;
+      if (ratio >= 0.8) {
+        scrollBrochureLoginTriggeredRef.current = true;
+        sessionStorage.setItem(storageKey, "1");
+        setPendingAuthAction({
+          type: "open_brochure",
+          projectId: String(project.id),
+          projectName: getProjectPublicName(project),
+          brochureUrl: toAbsoluteAssetUrl(project.brochureUrl) || "",
+          returnUrl: `${location.pathname}${location.search}`,
+        });
+        setShowBrochureLoginModal(true);
+      }
+    };
+
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [project, loading, location.pathname, location.search]);
+
+  useEffect(() => {
+    if (!project || loading) return;
+
+    const runPending = async () => {
+      if (!isSiteUserLoggedIn()) return;
+      const pending = getPendingAuthAction();
+      if (!pending) return;
+      if (String(pending.projectId) !== String(project.id)) return;
+
+      clearPendingAuthAction();
+
+      if (pending.type === "save_project") {
+        if (!isShortlisted(project.id)) {
+          await toggleProjectShortlist(project.id);
+        }
+        toast({
+          title: "Project Saved Successfully",
+          description: `${getProjectPublicName(project)} was added to your shortlist.`,
+        });
+        return;
+      }
+
+      if (pending.type === "open_brochure") {
+        const url =
+          pending.brochureUrl || toAbsoluteAssetUrl(project.brochureUrl);
+        if (!url) {
+          toast({
+            title: "Brochure unavailable",
+            description: "Please WhatsApp us and we will share pricing details.",
+            variant: "destructive",
+          });
+          return;
+        }
+        window.open(url, "_blank", "noopener,noreferrer");
+        void trackBrochureDownload({
+          projectId: String(project.id),
+          projectName: pending.projectName || getProjectPublicName(project),
+          brochureUrl: url,
+          source: "Grab Lowest Cost",
+          phone: getStoredUser()?.phone,
+          deviceType: getDeviceType(),
+        });
+        window.setTimeout(() => setShowBrochureReady(true), 5000);
+      }
+    };
+
+    void runPending();
+
+    const onAuth = () => {
+      void runPending();
+    };
+    window.addEventListener(getAuthChangeEventName(), onAuth);
+    return () => window.removeEventListener(getAuthChangeEventName(), onAuth);
+  }, [project, loading, isShortlisted, toggleProjectShortlist]);
+
+  useEffect(() => {
+    if (loading || !project) return;
+    const sectionId = resolveProjectSectionId(location.hash.replace(/^#/, ""));
+    if (!sectionId) return;
+    const timer = window.setTimeout(
+      () => scrollToProjectSection(sectionId),
+      120,
+    );
+    return () => window.clearTimeout(timer);
+  }, [loading, project, location.hash]);
 
   useEffect(() => {
     if (!project) return;
 
-    const apiBase = (import.meta.env.VITE_API_URL || "https://api.propzrealty.in").replace(/\/+$/, "");
-    const siteBase = (import.meta.env.VITE_PUBLIC_URL || "https://propzrealty.in").replace(/\/+$/, "");
+    const apiBase = (
+      import.meta.env.VITE_API_URL || "https://api.propzrealty.in"
+    ).replace(/\/+$/, "");
+    const siteBase = getSiteOrigin();
     const rawImage = pickProjectOgImageSource(project);
-    const ogImage = toAbsoluteOgImageUrl(rawImage, { apiBase, siteBase });
-
-    // Canonical URL for this project page (used in og:url and <link rel="canonical">)
     const projectPath = getProjectUrl(project);
-    const canonicalUrl = projectPath ? `${siteBase}${projectPath}` : undefined;
+    const canonicalUrl = project.canonicalUrl?.trim()
+      ? project.canonicalUrl.trim()
+      : projectPath
+        ? buildCanonicalUrl(projectPath)
+        : undefined;
+    const organizationId = getOrganizationId(siteBase);
+    const heroSrc = processImageSrc(project.image);
+    const cmsOg = project.ogImage?.trim()
+      ? toAbsoluteOgImageUrl(project.ogImage.trim(), { apiBase, siteBase })
+      : "";
+    const ogImage = cmsOg || toAbsoluteOgImageUrl(rawImage, { apiBase, siteBase });
+
+    if (heroSrc) {
+      const preloadId = "project-hero-preload";
+      let link = document.head.querySelector(
+        `link#${preloadId}`,
+      ) as HTMLLinkElement | null;
+      if (!link) {
+        link = document.createElement("link");
+        link.id = preloadId;
+        link.rel = "preload";
+        link.as = "image";
+        document.head.appendChild(link);
+      }
+      link.href = heroSrc;
+    }
 
     applySeo({
-      title: project.seoTitle || `${project.name} in ${project.location} | Propz Realty`,
+      title: project.seoTitle || `${displayName} in ${project.location}`,
       description:
         project.seoDescription ||
         project.description ||
-        `Explore ${project.name} by ${project.developer || project.builder} in ${project.location}. ${
+        `Explore ${displayName} by ${project.developer || project.builder} in ${project.location}. ${
           project.type ? `${project.type} project` : "Premium project"
         }${project.priceRange ? ` starting from ${project.priceRange}` : ""}. Book a free site visit today.`,
       keywords:
         project.seoKeywords && project.seoKeywords.length > 0
           ? project.seoKeywords
-          : [project.name, project.location || "Bengaluru", project.area || "", project.type || "apartment", "site visit", "Propz Realty"].filter(Boolean),
+          : [
+              project.name,
+              project.location || "Bengaluru",
+              project.area || "",
+              project.type || "apartment",
+              "site visit",
+              "Propz Realty",
+            ].filter(Boolean),
       ogImage,
       canonicalUrl,
       favicon: project.favicon || undefined,
@@ -254,14 +969,15 @@ export default function ProjectDetail() {
     const projectSchema = {
       "@context": "https://schema.org",
       "@type": "Residence",
-      "@id": `${canonicalUrl || `${siteBase}/projects` }#residence`,
-      name: project.name,
+      "@id": `${canonicalUrl || `${siteBase}/projects`}#residence`,
+      name: displayName || project.name,
       description:
         project.seoDescription ||
         project.description ||
         `Explore ${project.name} in ${project.location || "Bengaluru"} with Propz Realty.`,
       image: ogImage ? [ogImage] : undefined,
       url: canonicalUrl || undefined,
+      publisher: { "@id": organizationId },
       address: {
         "@type": "PostalAddress",
         addressLocality: project.location || "Bengaluru",
@@ -309,38 +1025,101 @@ export default function ProjectDetail() {
         {
           "@type": "ListItem",
           position: 3,
-          name: project.name,
+          name: displayName || project.name,
           item: canonicalUrl || `${siteBase}/projects`,
         },
       ],
     };
 
-    applyJsonLd("project-detail", projectSchema);
+    applyJsonLd(
+      "project-organization",
+      buildOrganizationJsonLd(siteBase, {
+        contact,
+        branding,
+        logoUrl: branding.logoUrl,
+        siteName: branding.siteName,
+      }),
+    );
+    let schemaOverride: unknown = null;
+    if (project.schemaMarkup?.trim()) {
+      try {
+        schemaOverride = JSON.parse(project.schemaMarkup);
+      } catch {
+        schemaOverride = null;
+      }
+    }
+    applyJsonLd("project-detail", schemaOverride || projectSchema);
     applyJsonLd("project-breadcrumb", breadcrumbSchema);
+
+    const stripFormattingForSeoText = (value: string) => {
+      // Convert **bold** -> bold text, and [label](url) -> label text.
+      return String(value || "")
+        .replace(/\*\*([^*]+)\*\*/g, "$1")
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+        .replace(/\s+/g, " ")
+        .trim();
+    };
+
+    const faqSchema = {
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      mainEntity: resolveProjectFaqs(project).map((faq) => ({
+        "@type": "Question",
+        name: faq.question,
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: stripFormattingForSeoText(faq.answer),
+        },
+      })),
+    };
+    applyJsonLd("project-faq", faqSchema);
 
     // Reset favicon to default when leaving (cleanup on unmount)
     return () => {
       resetFavicon();
+      applyJsonLd("project-organization", null);
       applyJsonLd("project-detail", null);
       applyJsonLd("project-breadcrumb", null);
+      applyJsonLd("project-faq", null);
+      const preload = document.head.querySelector("link#project-hero-preload");
+      if (preload?.parentNode) preload.parentNode.removeChild(preload);
     };
-  }, [project]);
+  }, [project, location.pathname, displayName, contact, branding]);
 
-  if (loading) {
+  if (loading && !project) {
+    const skeletonTitle = slug || id || "Project";
     return (
-      <div className="flex min-h-screen items-center justify-center bg-mesh">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
+      <div className={LANDING_PAGE_SHELL}>
+        <div
+          className="relative aspect-[16/10] max-h-[70vh] w-full animate-pulse bg-muted sm:aspect-[21/9]"
+          aria-hidden
+        />
+        <div className="container py-8">
+          <div className="h-8 w-2/3 max-w-xl animate-pulse rounded-lg bg-muted" />
+          <div className="mt-3 h-4 w-1/2 max-w-md animate-pulse rounded bg-muted/80" />
+          <p className="mt-6 font-body text-sm text-muted-foreground">
+            Loading {skeletonTitle.replace(/-/g, " ")}…
+          </p>
+        </div>
       </div>
     );
   }
 
   if (!project) {
     return (
-      <div className="min-h-screen bg-mesh">
+      <div className={LANDING_PAGE_SHELL}>
         <div className="container py-20 text-center">
-          <h1 className="font-display text-3xl font-bold text-foreground">Project Not Found</h1>
-          <p className="text-muted-foreground font-body mt-3">The project you're looking for doesn't exist or has been removed.</p>
-          <Link to="/projects" className="mt-6 inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors font-body">
+          <h1 className="font-display text-3xl font-bold text-foreground">
+            Project Not Found
+          </h1>
+          <p className="text-muted-foreground font-body mt-3">
+            {fetchError ||
+              "The project you're looking for doesn't exist, is not published yet, or could not be loaded from the server."}
+          </p>
+          <Link
+            to="/projects"
+            className="mt-6 inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors font-body"
+          >
             <ArrowLeft className="h-4 w-4" /> Back to Projects
           </Link>
         </div>
@@ -352,11 +1131,92 @@ export default function ProjectDetail() {
     void toggleProjectShortlist(project.id);
   };
 
-  // Use project phone if available, otherwise fallback to default
-  const phoneNumber = project.phone || "8951615151";
-  
+  const returnUrl = `${location.pathname}${location.search}`;
+
+  const openBrochurePdf = (url: string) => {
+    if (!url) return;
+    window.open(url, "_blank", "noopener,noreferrer");
+  };
+
+  const scheduleBrochureReadyPopup = () => {
+    window.setTimeout(() => setShowBrochureReady(true), 5000);
+  };
+
+  const handleSaveProject = async () => {
+    if (!project) return;
+    if (!isSiteUserLoggedIn()) {
+      setLoginModalContext("save");
+      setPendingAuthAction({
+        type: "save_project",
+        projectId: String(project.id),
+        returnUrl,
+      });
+      setShowLoginModal(true);
+      return;
+    }
+    const already = isShortlisted(project.id);
+    await toggleProjectShortlist(project.id);
+    if (!already) {
+      toast({
+        title: "Project Saved Successfully",
+        description: `${displayName} was added to your shortlist.`,
+      });
+    }
+  };
+
+  const openBrochureLoginModal = () => {
+    if (!project) return;
+    const brochureUrl = toAbsoluteAssetUrl(project.brochureUrl);
+    setPendingAuthAction({
+      type: "open_brochure",
+      projectId: String(project.id),
+      projectName: displayName || project.name,
+      brochureUrl: brochureUrl || "",
+      returnUrl,
+    });
+    setShowBrochureLoginModal(true);
+  };
+
+  const handleDownloadBrochure = (source = "Download Brochure") => {
+    if (!project) return;
+    const brochureUrl = toAbsoluteAssetUrl(project.brochureUrl);
+
+    if (!isSiteUserLoggedIn()) {
+      openBrochureLoginModal();
+      return;
+    }
+
+    if (!brochureUrl) {
+      toast({
+        title: "Brochure unavailable",
+        description: "Please WhatsApp us and we will share pricing details.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    openBrochurePdf(brochureUrl);
+    void trackBrochureDownload({
+      projectId: String(project.id),
+      projectName: displayName || project.name,
+      brochureUrl,
+      source,
+      phone: getStoredUser()?.phone,
+      deviceType: getDeviceType(),
+    });
+    scheduleBrochureReadyPopup();
+  };
+
+  // Use project phone if available, otherwise site contact (primary / WhatsApp)
+  const phoneNumber = project.phone || contact.whatsapp || contact.phonePrimary;
+
   // Combine hero image + gallery for full gallery
-  const galleryImages = [processImageSrc(project.image), ...processGalleryImages(project.gallery.filter(url => url !== project.image))];
+  const galleryImages = [
+    processImageSrc(project.image),
+    ...processGalleryImages(
+      project.gallery.filter((url) => url !== project.image),
+    ),
+  ];
 
   /** Brochure & cost sheet are not shown on the public page; we attach links in WhatsApp messages only. */
   const brochureAbs = toAbsoluteAssetUrl(project.brochureUrl);
@@ -366,780 +1226,585 @@ export default function ProjectDetail() {
   if (costSheetAbs) docLines.push(`Cost sheet: ${costSheetAbs}`);
   const docBlock = docLines.length ? `\n\n${docLines.join("\n")}` : "";
 
-  const whatsappUrl = `https://wa.me/91${phoneNumber}?text=${encodeURIComponent(
-    `Hi, I'm interested in ${project.name}.${docBlock}\n\nPlease share more details.`
-  )}`;
-  const shareUrl = `https://wa.me/?text=${encodeURIComponent(
-    `Check out ${project.name} in ${project.location} on Propz Realty!\n${window.location.href}${docBlock}`
-  )}`;
+  const openProjectWhatsApp = (unitType?: string) => {
+    const intro = unitType
+      ? `Hi, I'm interested in ${project.name} — ${unitType}.`
+      : `Hi, I'm interested in ${project.name}.`;
+    const url = getWhatsAppHref(
+      phoneNumber,
+      `${intro}${docBlock}\n\nPlease share more details.`,
+    );
+    window.open(url, "_blank", "noopener,noreferrer");
+  };
 
-  const statusColor = {
-    "Ready to Move": "bg-badge-ready",
-    "Under Construction": "bg-primary",
-    "New Launch": "bg-badge-new",
-    "Upcoming": "bg-badge-upcoming",
-  }[project.status] || "bg-primary";
+  const projectFaqs = resolveProjectFaqs(project);
+  const toggleFaq = (key: string) =>
+    setOpenFaqs((prev) => ({ ...prev, [key]: !prev[key] }));
 
-  const highlights = [
-    { icon: IndianRupee, label: "Starting Price", value: project.priceRange },
-    { icon: Building, label: "Configuration", value: project.sizes },
-    { icon: Maximize, label: "Price/sq.ft", value: project.pricePerSqft },
-    { icon: Users, label: "Total Units", value: project.units },
-    { icon: Calendar, label: "Possession", value: project.possession },
-  ];
+  const projectAmenities = project.amenities || [];
 
-  const tabs = [
-    { key: "overview" as const, label: "About" },
-    { key: "configuration" as const, label: "Unit Configuration" },
-    { key: "amenities" as const, label: "Amenities" },
-    { key: "gallery" as const, label: "Gallery" },
-    { key: "location" as const, label: "Location" },
-    ...(project.virtualTour ? [{ key: "virtualtour" as const, label: "360 View" }] : []),
-  ] as { key: "overview" | "configuration" | "amenities" | "gallery" | "location" | "virtualtour"; label: string }[];
+  const scrollToVirtualTour = () => {
+    document
+      .getElementById("virtual-tour")
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
-  // Smart similar projects: scored by relevance (type, area, price proximity, status)
-  const similar = allProjects
-    .filter((p) => p.id !== project.id)
-    .map((p) => {
-      let score = 0;
-      if (p.type === project.type) score += 3;
-      if (p.area === project.area) score += 3;
-      if (p.location === project.location) score += 2;
-      if (p.status === project.status) score += 1;
-      // Rough price proximity
-      if (p.priceRange && project.priceRange) {
-        const extractNum = (s: string) => parseFloat(s.replace(/[^0-9.]/g, "")) || 0;
-        const diff = Math.abs(extractNum(p.priceRange) - extractNum(project.priceRange));
-        if (diff < 50) score += 2;
-        else if (diff < 150) score += 1;
-      }
-      return { ...p, _score: score };
-    })
-    .filter((p) => p._score > 0)
-    .sort((a, b) => b._score - a._score)
-    .slice(0, 3);
+  const similar = findSimilarProjects(project, allProjects, 3);
+
+  const developerName = getPrimaryDeveloperName(project);
+  const developerSummary = developerName
+    ? (buildDeveloperSummaries(allProjects).find(
+        (s) => s.name === developerName,
+      ) ?? {
+        slug: slugifyDeveloperName(developerName),
+        name: developerName,
+        projectCount: 1,
+        areas: project.area ? [project.area] : [],
+        coverImage: project.image,
+      })
+    : null;
 
   const scrollSimilarProjects = (direction: "left" | "right") => {
     const el = similarScrollRef.current;
     if (!el) return;
     const amount = Math.max(220, Math.floor(el.clientWidth * 0.85));
-    el.scrollBy({ left: direction === "right" ? amount : -amount, behavior: "smooth" });
+    el.scrollBy({
+      left: direction === "right" ? amount : -amount,
+      behavior: "smooth",
+    });
   };
 
-  const nearbyPlaces = getNearbyPlaces(project.area, project.location);
-  const floorRooms = getFloorPlanRooms(project.type);
-  const selectedRoom = floorRooms.find((r) => r.id === selectedRoomId) || floorRooms[0];
-  const sunlight = getSunlightHint(project.location || project.area);
+  const nearbyPlaces = getNearbyPlaces(project.area, project.location, project.nearbyPlaces);
+  const showVideos = projectHasVideos(
+    project.youtubeUrl,
+    project.instagramReelUrl,
+  );
 
   return (
-    <div className="min-h-screen bg-mesh">
-      {/* Hero Section */}
-      <div className="relative h-[45vh] md:h-[65vh] overflow-hidden">
-        <img
-          src={processImageSrc(project.image)}
-          alt={project.imageAlt || project.name}
-          className="w-full h-full object-cover"
+    <div className={LANDING_PAGE_SHELL}>
+      <ProjectLandingOfferBar project={project} offerTitle={offerBarTitle} />
+
+      <ProjectLandingNav
+        projectName={project.name || displayName}
+        phoneNumber={phoneNumber}
+        links={navLinks}
+        onCall={() => trackCta({ ctaType: "call", project: project.name })}
+        onWhatsApp={() => {
+          trackCta({ ctaType: "whatsapp", project: project.name });
+          openProjectWhatsApp();
+        }}
+        onBookVisit={() => {
+          trackCta({ ctaType: "other", project: project.name });
+          setShowCustomSearch(true);
+        }}
+      />
+
+      <ProjectLandingHero
+        project={project}
+        displayName={displayName}
+        heroTitle={heroTitle}
+        heroSubtitle={heroSubtitle}
+        showHeroSubtitle={showHeroSubtitle}
+        heroTitleIsLong={heroTitleIsLong}
+        galleryImages={galleryImages}
+        galleryAlts={project.galleryAlts || []}
+        priceSheetUrl={costSheetAbs}
+        isShortlisted={isShortlisted(project.id)}
+        isInCompare={isInCompare(project.id)}
+        onToggleShortlist={() => {
+          void handleSaveProject();
+        }}
+        onToggleCompare={() =>
+          isInCompare(project.id)
+            ? removeFromCompare(project.id)
+            : addToCompare(project)
+        }
+        onBookVisit={() => {
+          trackCta({ ctaType: "other", project: project.name });
+          setShowCustomSearch(true);
+        }}
+        onWhatsApp={() => {
+          trackCta({ ctaType: "whatsapp", project: project.name });
+          openProjectWhatsApp();
+        }}
+        onDownloadBrochure={() => handleDownloadBrochure("Download Brochure")}
+      />
+
+      {showHighlights ? <ProjectLandingStats project={project} /> : null}
+
+      {showFloorPlans || showMasterPlanBlock ? (
+      <section
+        className={LANDING_SECTION}
+        id="unit-configuration"
+      >
+        <div className={LANDING_INNER}>
+          <FloorPlansPricing
+            project={project}
+            embedded
+            layout="cards"
+            masterPlan={
+              showMasterPlanBlock ? resolved?.masterPlan ?? project.masterPlan : null
+            }
+            sectionTitle={
+              showMasterPlanBlock && isMasterPlanVisible(resolved?.masterPlan ?? project.masterPlan)
+                ? sectionUnit?.title ?? "Floor Plans & Master Plan"
+                : sectionUnit?.title ?? "Pricing & Unit Plans"
+            }
+            sectionLead={
+              sectionUnit?.lead ||
+              "Review configurations and pick the layout that fits your family."
+            }
+            guestLoginMessage={
+              sectionUnit ? getFloorPlanGuestMessage(sectionUnit) : undefined
+            }
+            phoneNumber={phoneNumber}
+            brochureUrl={project.brochureUrl || project.costSheetUrl}
+            hasVirtualTour={Boolean(project.virtualTour)}
+            isTabActive
+            onBookVisit={(unitType) => {
+              trackCta({
+                ctaType: "other",
+                project: unitType
+                  ? `${project.name} — ${unitType}`
+                  : project.name,
+              });
+              setShowCustomSearch(true);
+            }}
+            onWhatsApp={(unitType) => {
+              trackCta({
+                ctaType: "whatsapp",
+                project: unitType
+                  ? `${project.name} — ${unitType}`
+                  : project.name,
+              });
+              openProjectWhatsApp(unitType);
+            }}
+            onCall={() => trackCta({ ctaType: "call", project: project.name })}
+            onView3DTour={scrollToVirtualTour}
+            onGrabLowestCost={() =>
+              handleDownloadBrochure("Grab Lowest Cost")
+            }
+          />
+        </div>
+      </section>
+      ) : null}
+
+      {showAboutBlock ? (
+      <ProjectLandingAbout
+        project={project}
+        displayName={displayName}
+        title={sectionAbout?.title}
+        lead={sectionAbout?.lead}
+        body={sectionAbout?.body}
+        description={project.description}
+      />
+      ) : null}
+
+      {showWhyChooseBlock ? (
+      <ProjectWhyChoose
+        project={project}
+        title={
+          (resolved ? blockCopy(resolved, "whyChoose").title : undefined) ||
+          (project.detailSections as { whyChoose?: { title?: string } } | undefined)?.whyChoose?.title
+        }
+        lead={
+          (resolved ? blockCopy(resolved, "whyChoose").lead : undefined) ||
+          (project.detailSections as { whyChoose?: { lead?: string } } | undefined)?.whyChoose?.lead
+        }
+      />
+      ) : null}
+
+      {showAmenitiesBlock ? (
+      <ProjectAmenitiesTabs
+        amenities={projectAmenities}
+        title={sectionAmenities?.title ?? "A world of wonder for every age"}
+        lead={sectionAmenities?.lead}
+        body={sectionAmenities?.body}
+        preserveTitleCase={sectionAmenities?.titleIsCustom}
+      />
+      ) : null}
+
+      {showLocationBlock ? (
+      <ProjectLocationTabs
+        projectName={displayName}
+        mapQuery={mapQuery}
+        mapsHref={mapsHref}
+        categories={nearbyPlaces}
+        title={
+          sectionLocation?.title ?? "Everything your family needs, minutes away"
+        }
+        lead={sectionLocation?.lead}
+        body={sectionLocation?.body}
+        preserveTitleCase={sectionLocation?.titleIsCustom}
+      />
+      ) : null}
+
+      {showVideos && showVideoBlock ? (
+        <div className={`${LANDING_INNER} ${LANDING_SECTION}`}>
+          <ProjectDetailSection
+            id="videos"
+            title={sectionVideos?.title ?? "Videos and Instagram"}
+            icon={Play}
+            lead={sectionVideos?.lead}
+            body={sectionVideos?.body}
+            preserveTitleCase={sectionVideos?.titleIsCustom}
+          >
+            <ProjectVideoSection
+              projectName={displayName}
+              youtubeUrl={project.youtubeUrl}
+              instagramReelUrl={project.instagramReelUrl}
+            />
+          </ProjectDetailSection>
+        </div>
+      ) : null}
+
+      {project.virtualTour ? (
+        <div className={`${LANDING_INNER} ${LANDING_SECTION}`}>
+          <ProjectDetailSection
+            id="virtual-tour"
+            title={sectionVirtualTour?.title ?? "360° virtual view"}
+            icon={Video}
+            lead={sectionVirtualTour?.lead}
+            body={sectionVirtualTour?.body}
+            preserveTitleCase={sectionVirtualTour?.titleIsCustom}
+            className={SECTION_SCROLL_MT}
+          >
+            <div
+              className="relative aspect-video cursor-grab overflow-hidden rounded-xl border bg-black active:cursor-grabbing"
+              onMouseDown={(event) => {
+                setIsTourDragging(true);
+                setTourDragStartX(event.clientX);
+                setTourPanStart(tourPan);
+              }}
+              onMouseMove={(event) => {
+                if (!isTourDragging) return;
+                const delta = event.clientX - tourDragStartX;
+                const next = Math.min(
+                  100,
+                  Math.max(0, tourPanStart - delta * 0.08),
+                );
+                setTourPan(next);
+              }}
+              onMouseUp={() => setIsTourDragging(false)}
+              onMouseLeave={() => setIsTourDragging(false)}
+              onTouchStart={(event) => {
+                setIsTourDragging(true);
+                setTourDragStartX(event.touches[0].clientX);
+                setTourPanStart(tourPan);
+              }}
+              onTouchMove={(event) => {
+                if (!isTourDragging) return;
+                const delta = event.touches[0].clientX - tourDragStartX;
+                const next = Math.min(
+                  100,
+                  Math.max(0, tourPanStart - delta * 0.08),
+                );
+                setTourPan(next);
+              }}
+              onTouchEnd={() => setIsTourDragging(false)}
+            >
+              <img
+                src={processImageSrc(project.virtualTour)}
+                alt={`${project.name} 360 view`}
+                className="pointer-events-none h-full w-[220%] max-w-none select-none object-cover"
+                draggable={false}
+                style={{ transform: `translateX(${-1.2 * tourPan}%)` }}
+              />
+            </div>
+            <div className="mt-3">
+              <button
+                type="button"
+                onClick={() => setTourPan(50)}
+                className="inline-flex min-h-9 items-center gap-2 rounded-full border px-3.5 py-1.5 font-body text-xs font-semibold hover:bg-muted"
+              >
+                Reset view
+              </button>
+            </div>
+          </ProjectDetailSection>
+        </div>
+      ) : null}
+
+      {developerName && developerSummary && showDeveloperBlock ? (
+        <ProjectDeveloperSection
+          developerName={developerSummary.name}
+          developerSlug={developerSummary.slug}
+          projectCount={developerSummary.projectCount}
+          areas={developerSummary.areas}
+          coverImage={developerSummary.coverImage}
+          title={sectionDeveloper?.title}
+          lead={sectionDeveloper?.lead}
+          body={sectionDeveloper?.body}
+          preserveTitleCase={sectionDeveloper?.titleIsCustom}
+          landingLayout
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-foreground/90 via-foreground/40 to-foreground/10" />
+      ) : null}
 
-        {/* Breadcrumb */}
-        <div className="absolute top-4 left-0 right-0 container">
-          <nav className="flex items-center gap-1.5 text-xs md:text-sm font-body overflow-hidden">
-            <Link to="/" className="text-primary-foreground/70 hover:text-primary-foreground transition-colors truncate">Home</Link>
-            <ChevronRight className="h-3 w-3 text-primary-foreground/50 shrink-0" />
-            <Link to="/projects" className="text-primary-foreground/70 hover:text-primary-foreground transition-colors truncate">Projects</Link>
-            <ChevronRight className="h-3 w-3 text-primary-foreground/50 shrink-0" />
-            <span className="text-primary-foreground font-medium truncate">{project.name}</span>
-          </nav>
-        </div>
+      {showExpertOpinionBlock ? (
+      <ProjectExpertOpinion
+        project={project}
+        title={sectionExpert?.title}
+        lead={sectionExpert?.lead}
+        body={sectionExpert?.body}
+        preserveTitleCase={sectionExpert?.titleIsCustom}
+        landingLayout
+      />
+      ) : null}
 
-        {/* Hero Content */}
-        <div className="absolute bottom-0 left-0 right-0">
-          <div className="container pb-6 md:pb-12">
-            <div className="flex flex-wrap items-center gap-2 mb-3 md:mb-4">
-              <span className={`px-3 py-1 text-[10px] md:text-xs font-bold rounded-full text-primary-foreground ${statusColor}`}>
-                {project.status}
-              </span>
-              <span className="px-3 py-1 text-[10px] md:text-xs font-bold rounded-full bg-primary-foreground/20 text-primary-foreground backdrop-blur-sm capitalize">
-                {project.type}
-              </span>
-            </div>
-            <h1 className="font-display text-2xl md:text-4xl lg:text-5xl font-bold text-primary-foreground leading-tight line-clamp-2">
-              {project.name}
-            </h1>
-            <div className="flex flex-col md:flex-row md:items-center gap-1 md:gap-4 mt-2 md:mt-3">
-              <p className="text-sm md:text-base text-primary-foreground/80 font-body">
-                by <span className="text-primary-foreground font-medium">{project.developer}</span>
+      {showFaqBlock ? (
+      <section
+        id="faq"
+        aria-labelledby="faq-heading"
+        className={LANDING_SECTION}
+      >
+        <div className={LANDING_INNER}>
+          <header className="mb-6 max-w-2xl sm:mb-8">
+            <h2
+              id="faq-heading"
+              className="font-display text-[clamp(1.55rem,2.8vw,2.15rem)] font-semibold leading-[1.12] tracking-[-0.02em] text-foreground"
+            >
+              {sectionFaq?.titleIsCustom && sectionFaq?.title?.trim()
+                ? toHeadingTitleCase(
+                    stripProjectMarketingTail(sectionFaq.title),
+                  )
+                : toHeadingTitleCase(`FAQs about ${displayName}`)}
+            </h2>
+            {sectionFaq?.lead?.trim() ? (
+              <p className="mt-2 font-body text-[0.95rem] leading-[1.5] text-muted-foreground">
+                {renderFormattedInline(sectionFaq.lead)}
               </p>
-              <div className="flex items-center gap-1.5 text-sm md:text-base text-primary-foreground/80 font-body">
-                <MapPin className="h-3.5 w-3.5 md:h-4 md:w-4" />
-                <span className="truncate max-w-[200px] md:max-w-none">{project.location}</span>
+            ) : (
+              <p className="mt-2 font-body text-[0.95rem] leading-[1.5] text-muted-foreground">
+                Common buyer questions about {displayName}.
+              </p>
+            )}
+            {sectionFaq?.body?.trim() ? (
+              <div className="mt-3">
+                <FormattedTextBlock
+                  text={sectionFaq.body}
+                  className="!max-w-none !space-y-2"
+                  paragraphClassName="font-body text-sm leading-relaxed text-muted-foreground"
+                />
               </div>
-            </div>
-            <p className="font-display text-xl md:text-2xl lg:text-3xl font-bold text-primary-foreground mt-3 md:mt-4">
-              {project.priceRange}
-            </p>
-          </div>
-        </div>
-
-        {/* Floating Actions (top right) */}
-        <div className="absolute top-12 md:top-4 right-4 md:right-8 flex items-center gap-2">
-          <button
-            onClick={toggleShortlist}
-            className="press-scale rounded-full border border-white/25 bg-white/15 p-2.5 shadow-glass backdrop-blur-xl transition-colors hover:bg-white/25 md:p-3"
-            aria-label="Shortlist"
-          >
-            <Heart className={`h-4 md:h-5 w-4 md:w-5 transition-colors ${isShortlisted(project.id) ? "fill-primary text-primary" : "text-foreground"}`} />
-          </button>
-          <button
-            onClick={() => isInCompare(project.id) ? removeFromCompare(project.id) : addToCompare(project)}
-            className={`press-scale rounded-full border p-2.5 shadow-glass backdrop-blur-xl transition-colors md:p-3 ${isInCompare(project.id) ? "border-primary/40 bg-primary text-primary-foreground" : "border-white/25 bg-white/15 text-foreground hover:bg-white/25"}`}
-            aria-label="Compare"
-          >
-            <GitCompareArrows className="h-4 md:h-5 w-4 md:w-5" />
-          </button>
-        </div>
-      </div>
-
-      {/* Highlights Strip */}
-      <div className="overflow-x-auto border-b border-border/40 bg-card/65 backdrop-blur-xl">
-        <div className="container">
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 divide-x divide-border">
-            {highlights.map(({ icon: Icon, label, value }) => (
-              <div key={label} className="py-4 md:py-5 px-3 md:px-4 text-center min-w-[120px]">
-                <Icon className="h-4 md:h-5 w-4 md:w-5 text-primary mx-auto mb-1.5 md:mb-2" />
-                <p className="text-xs text-muted-foreground font-body uppercase tracking-wider">{label}</p>
-                <p className="text-xs md:text-sm font-bold text-foreground font-body mt-1 line-clamp-1">{value}</p>
+            ) : null}
+            {sectionFaq?.intro?.trim() ? (
+              <div className="mt-3">
+                <FormattedTextBlock
+                  text={sectionFaq.intro}
+                  className="!max-w-none !space-y-2"
+                  paragraphClassName="font-body text-sm leading-relaxed text-muted-foreground"
+                />
               </div>
+            ) : (
+              <p className="mt-3 font-body text-sm text-muted-foreground">
+                Need layouts or pricing? See{" "}
+                <ProjectFaqInPageLink sectionId="unit-configuration">
+                  floor plans and pricing
+                </ProjectFaqInPageLink>
+                ,{" "}
+                <ProjectFaqInPageLink sectionId="location">
+                  location
+                </ProjectFaqInPageLink>
+                ,{" "}
+                <ProjectFaqInPageLink sectionId="amenities">
+                  amenities
+                </ProjectFaqInPageLink>
+                .
+              </p>
+            )}
+          </header>
+
+          <div className="mx-auto max-w-3xl border-t border-[#e0d4c8] lg:mx-0 lg:max-w-none">
+            {projectFaqs.map((faq) => (
+              <ProjectFaqItem
+                key={faq.key}
+                answerId={`faq-${faq.key}`}
+                question={faq.question}
+                answer={
+                  <ProjectFaqAnswerContent
+                    faq={faq}
+                    showDeveloperSection={Boolean(
+                      developerName && developerSummary,
+                    )}
+                  />
+                }
+                isOpen={!!openFaqs[faq.key]}
+                onToggle={() => toggleFaq(faq.key)}
+              />
             ))}
           </div>
         </div>
-      </div>
+      </section>
+      ) : null}
 
-      {/* Main Content */}
-      <div className="container py-8 pb-28 md:py-12 md:pb-12">
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-
-          {/* Left: Tabbed Content */}
-          <div className="lg:col-span-2 space-y-8">
-
-            {/* Tabs */}
-            <div className="glass-subtle flex w-full items-center gap-1 overflow-x-auto rounded-2xl p-1.5">
-              {tabs.map((tab) => (
-                <button
-                  key={tab.key}
-                  onClick={() => setActiveTab(tab.key)}
-                  className={`px-3 md:px-5 py-2 md:py-2.5 rounded-xl text-xs md:text-sm font-medium transition-all font-body whitespace-nowrap
-                    ${activeTab === tab.key
-                      ? "bg-primary text-primary-foreground shadow-card"
-                      : "text-muted-foreground hover:text-foreground hover:bg-muted"
-                    }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            {/* About tab */}
-            {activeTab === "overview" && (
-              <div className="space-y-8 animate-fade-in">
-                {/* About */}
-                <div className="glass-panel p-6 md:p-8">
-                  <div className="flex items-center gap-3 mb-4">
-                    <div className="p-2.5 rounded-xl bg-primary/10">
-                      <Home className="h-5 w-5 text-primary" />
-                    </div>
-                    <h2 className="font-display text-xl md:text-2xl font-bold text-foreground">About {project.name}</h2>
-                  </div>
-                  <p className="text-muted-foreground font-body leading-relaxed text-[15px]">{project.description}</p>
-                </div>
-
-                {/* Key Details */}
-                <div className="glass-panel p-6 md:p-8">
-                  <div className="flex items-center gap-3 mb-5">
-                    <div className="p-2.5 rounded-xl bg-primary/10">
-                      <Star className="h-5 w-5 text-primary" />
-                    </div>
-                    <h2 className="font-display text-xl md:text-2xl font-bold text-foreground">Key Details</h2>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {[
-                      { label: "Developer", value: project.developer },
-                      { label: "Location", value: project.location },
-                      { label: "Property Type", value: project.type.charAt(0).toUpperCase() + project.type.slice(1) },
-                      { label: "Configuration", value: project.sizes },
-                      { label: "Price Range", value: project.priceRange },
-                      { label: "Price per sq.ft", value: project.pricePerSqft },
-                      { label: "Total Units", value: project.units },
-                      { label: "Possession", value: project.possession },
-                      { label: "RERA Number", value: project.rera },
-                      { label: "Status", value: project.status },
-                    ].map(({ label, value }) => (
-                      <div key={label} className="flex items-start gap-3 py-3 border-b last:border-0">
-                        <span className="text-sm text-muted-foreground font-body min-w-[110px] shrink-0">{label}</span>
-                        <span className="text-sm font-semibold text-foreground font-body break-all">{value}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Price History Chart */}
-                {project.priceHistory && project.priceHistory.length > 1 && (
-                  <div className="glass-panel p-6 md:p-8">
-                    <div className="flex items-center gap-3 mb-5">
-                      <div className="p-2.5 rounded-xl bg-primary/10">
-                        <TrendingUp className="h-5 w-5 text-primary" />
-                      </div>
-                      <h2 className="font-display text-xl md:text-2xl font-bold text-foreground">Price Trend</h2>
-                    </div>
-                    <ResponsiveContainer width="100%" height={200}>
-                      <AreaChart data={project.priceHistory} margin={{ top: 5, right: 10, left: 0, bottom: 5 }}>
-                        <defs>
-                          <linearGradient id="priceGradient" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="hsl(var(--primary))" stopOpacity={0.3} />
-                            <stop offset="95%" stopColor="hsl(var(--primary))" stopOpacity={0} />
-                          </linearGradient>
-                        </defs>
-                        <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                        <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-                        <YAxis tick={{ fontSize: 11 }} width={50} />
-                        <Tooltip formatter={(v: unknown) => [`${v}`, "Price"]} />
-                        <Area type="monotone" dataKey="price" stroke="hsl(var(--primary))" fill="url(#priceGradient)" strokeWidth={2} dot={{ r: 4 }} />
-                      </AreaChart>
-                    </ResponsiveContainer>
-                  </div>
+      {similar.length > 0 && showSimilarBlock ? (
+        <section
+          id="similar-projects"
+          className={LANDING_SECTION}
+        >
+          <div className={LANDING_INNER}>
+            <header className="mb-6 flex flex-col gap-2 sm:mb-8 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <h2 className="font-display text-[clamp(1.45rem,2.6vw,2rem)] font-semibold leading-[1.12] tracking-[-0.02em] text-foreground">
+                  {sectionSimilar?.titleIsCustom
+                    ? sectionSimilar?.title ??
+                      `Similar projects in ${project.location || project.area || "the same area"}`
+                    : toHeadingTitleCase(
+                        sectionSimilar?.title ??
+                          `Similar projects in ${project.location || project.area || "the same area"}`,
+                      )}
+                </h2>
+                {sectionSimilar?.lead?.trim() ? (
+                  <p className="mt-1.5 max-w-xl font-body text-sm text-muted-foreground">
+                    {renderFormattedInline(sectionSimilar.lead)}
+                  </p>
+                ) : (
+                  <p className="mt-1.5 max-w-xl font-body text-sm text-muted-foreground">
+                    Other options buyers compare in this micro-market.
+                  </p>
                 )}
               </div>
-            )}
-
-            {/* Amenities Tab */}
-            {activeTab === "amenities" && (
-              <div className="animate-fade-in">
-                <div className="glass-panel p-6 md:p-8">
-                  <div className="flex items-center gap-3 mb-6">
-                    <div className="p-2.5 rounded-xl bg-primary/10">
-                      <Sparkles className="h-5 w-5 text-primary" />
-                    </div>
-                    <h2 className="font-display text-xl md:text-2xl font-bold text-foreground">Amenities & Features</h2>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                    {project.amenities.map((a, i) => (
-                      <div
-                        key={a}
-                        className="glass-inset flex animate-fade-in items-center gap-3 p-4 transition-all duration-300 hover:border-primary/35 hover:shadow-card"
-                        style={{ animationDelay: `${i * 0.04}s` }}
-                      >
-                        <CheckCircle2 className="h-5 w-5 text-primary shrink-0" />
-                        <span className="text-sm font-medium font-body text-foreground">{a}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Gallery Tab */}
-            {activeTab === "gallery" && (
-              <div className="animate-fade-in">
-                <div className="glass-panel p-6 md:p-8">
-                  <div className="flex items-center gap-3 mb-6">
-                    <div className="p-2.5 rounded-xl bg-primary/10">
-                      <Maximize className="h-5 w-5 text-primary" />
-                    </div>
-                    <h2 className="font-display text-xl md:text-2xl font-bold text-foreground">Project Gallery</h2>
-                  </div>
-                  {galleryImages.length > 0 ? (
-                    <>
-                      <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-                        {galleryImages.map((img, i) => (
-                          <button
-                            key={i}
-                            onClick={() => setSelectedImage(i)}
-                            className={`group relative aspect-[4/3] rounded-xl overflow-hidden border-2 transition-all duration-300 ${
-                              selectedImage === i ? "border-primary shadow-card-hover" : "border-transparent hover:border-primary/30"
-                            }`}
-                          >
-                            <img
-                              src={img}
-                              alt={(project.galleryAlts || [])[i] || `${project.name} - View ${i + 1}`}
-                              className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
-                              loading="lazy"
-                            />
-                            <div className="absolute inset-0 bg-foreground/0 group-hover:bg-foreground/10 transition-colors duration-300" />
-                          </button>
-                        ))}
-                      </div>
-                      {selectedImage !== null && (
-                        <div className="mt-4 rounded-2xl overflow-hidden animate-fade-in">
-                          <img
-                            src={galleryImages[selectedImage]}
-                            alt={(project.galleryAlts || [])[selectedImage] || `${project.name} - View ${selectedImage + 1}`}
-                            className="w-full h-auto object-cover max-h-[500px]"
-                          />
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <p className="text-muted-foreground font-body text-sm">No gallery images available for this project.</p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Configuration Tab */}
-            {activeTab === "configuration" && (
-              <div className="animate-fade-in">
-                <div className="glass-panel p-6 md:p-8">
-                  <div className="flex items-center gap-3 mb-6">
-                    <div className="p-2.5 rounded-xl bg-primary/10">
-                      <Building className="h-5 w-5 text-primary" />
-                    </div>
-                    <h2 className="font-display text-xl md:text-2xl font-bold text-foreground">Unit Configuration</h2>
-                  </div>
-
-                  <div className="mb-8 rounded-2xl border border-border/60 bg-background p-4 md:p-5">
-                    <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                      <div>
-                        <p className="text-xs font-bold uppercase tracking-[0.14em] text-primary">Interactive Floor Plan Explorer</p>
-                        <p className="mt-1 text-sm text-muted-foreground">Tap a room to inspect usable intent, daylight hints, and practical livability feel.</p>
-                      </div>
-                      <div className="inline-flex items-center gap-2 rounded-full border border-border/60 bg-card px-3 py-1.5 text-xs font-semibold text-foreground">
-                        <Compass className="h-3.5 w-3.5 text-primary" />
-                        Best daylight: {sunlight.direction}
-                      </div>
-                    </div>
-
-                    <div className="mt-4 grid gap-4 lg:grid-cols-[1.2fr_0.8fr]">
-                      <div className="rounded-xl border border-border/60 bg-card p-3">
-                        <div className="relative aspect-[16/10] rounded-lg border border-border/50 bg-[linear-gradient(135deg,hsl(var(--primary)/0.08),transparent_55%),linear-gradient(0deg,hsl(var(--muted)/0.35),hsl(var(--muted)/0.35))]">
-                          {floorRooms.map((room) => (
-                            <button
-                              key={room.id}
-                              type="button"
-                              onClick={() => setSelectedRoomId(room.id)}
-                              style={{
-                                left: `${room.x}%`,
-                                top: `${room.y}%`,
-                                width: `${room.w}%`,
-                                height: `${room.h}%`,
-                              }}
-                              className={`absolute rounded-md border text-left transition-all ${
-                                selectedRoom.id === room.id
-                                  ? "border-primary bg-primary/15 shadow-sm"
-                                  : "border-border/70 bg-background/75 hover:border-primary/40"
-                              }`}
-                            >
-                              <span className="absolute left-2 top-1.5 text-[11px] font-semibold text-foreground">{room.label}</span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="space-y-3">
-                        <div className="rounded-xl border border-border/60 bg-card p-3.5">
-                          <p className="text-xs uppercase tracking-[0.12em] text-muted-foreground">Selected room</p>
-                          <p className="mt-1 font-semibold text-foreground">{selectedRoom.label}</p>
-                          <p className="mt-1 text-sm text-muted-foreground">{selectedRoom.use}</p>
-                        </div>
-
-                        <div className="rounded-xl border border-border/60 bg-card p-3.5">
-                          <div className="flex items-center gap-2">
-                            <Sun className="h-4 w-4 text-primary" />
-                            <p className="text-xs uppercase tracking-[0.12em] text-muted-foreground">Sunlight direction hint</p>
-                          </div>
-                          <p className="mt-2 text-sm text-foreground">{sunlight.note}</p>
-                        </div>
-
-                      </div>
-                    </div>
-                  </div>
-
-                  {project.unitConfigs && project.unitConfigs.length > 0 ? (
-                    <div className="space-y-2">
-                      {/* Table Header - Desktop */}
-                      <div className="hidden sm:grid sm:grid-cols-12 bg-muted/50 rounded-lg px-4 py-2.5 gap-2">
-                        <div className="sm:col-span-5 text-xs font-bold text-muted-foreground uppercase tracking-wider font-body">Unit Type</div>
-                        <div className="sm:col-span-4 text-xs font-bold text-muted-foreground uppercase tracking-wider font-body">Area</div>
-                        <div className="sm:col-span-3 text-xs font-bold text-muted-foreground uppercase tracking-wider font-body text-right">Price</div>
-                      </div>
-                      {/* Table Rows */}
-                      {project.unitConfigs.map((config, i) => (
-                        <div
-                          key={i}
-                          className="sm:grid sm:grid-cols-12 sm:gap-2 sm:items-center sm:px-4 sm:py-3 rounded-xl border border-border hover:border-primary/40 hover:bg-primary/5 transition-all duration-200 animate-fade-in px-4 py-3"
-                          style={{ animationDelay: `${i * 0.03}s` }}
-                        >
-                          {/* Mobile: Stacked layout */}
-                          <div className="sm:hidden flex flex-col gap-1.5">
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-2">
-                                <div className="p-1.5 rounded-lg bg-primary/10">
-                                  <Home className="h-3.5 w-3.5 text-primary" />
-                                </div>
-                                <span className="text-sm font-bold text-foreground font-body">{config.type}</span>
-                              </div>
-                              <span className="text-sm font-bold text-primary font-body">{config.price}</span>
-                            </div>
-                            <div className="flex items-center gap-2 pl-9">
-                              <Maximize className="h-3.5 w-3.5 text-muted-foreground" />
-                              <span className="text-xs text-muted-foreground font-body">{config.size}</span>
-                            </div>
-                          </div>
-                          {/* Desktop: Inline layout */}
-                          <div className="hidden sm:flex sm:col-span-5 items-center gap-2.5">
-                            <div className="p-1 rounded-lg bg-primary/10">
-                              <Home className="h-3.5 w-3.5 text-primary" />
-                            </div>
-                            <span className="text-sm font-semibold text-foreground font-body">{config.type}</span>
-                          </div>
-                          <div className="hidden sm:flex sm:col-span-4 items-center gap-2">
-                            <Maximize className="h-3.5 w-3.5 text-muted-foreground" />
-                            <span className="text-sm text-foreground font-body">{config.size}</span>
-                          </div>
-                          <div className="hidden sm:flex sm:col-span-3 justify-end">
-                            <span className="text-sm font-bold text-primary font-body">{config.price}</span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-muted-foreground font-body text-sm">Unit configuration details are not available yet.</p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Location & Nearby Tab */}
-            {activeTab === "location" && (
-              <div className="animate-fade-in space-y-6">
-                {/* Map Embed */}
-                <div className="glass-panel p-6 md:p-8">
-                  <div className="flex items-center gap-3 mb-5">
-                    <div className="p-2.5 rounded-xl bg-primary/10">
-                      <MapPin className="h-5 w-5 text-primary" />
-                    </div>
-                    <h2 className="font-display text-xl md:text-2xl font-bold text-foreground">Location & Neighbourhood</h2>
-                  </div>
-                  <div className="rounded-xl overflow-hidden border aspect-video">
-                    <iframe
-                      title="Project Location"
-                      width="100%"
-                      height="100%"
-                      style={{ border: 0 }}
-                      loading="lazy"
-                      allowFullScreen
-                      src={`https://maps.google.com/maps?q=${encodeURIComponent(project.location || "Bengaluru")}&output=embed`}
-                    />
-                  </div>
-                  <a
-                    href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(project.location || "Bengaluru")}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-3 inline-flex items-center gap-2 text-sm text-primary hover:underline"
-                  >
-                    <ExternalLink className="h-4 w-4" /> Open in Google Maps
-                  </a>
-                </div>
-
-                {/* Nearby Categories */}
-                <div className="glass-panel p-6 md:p-8">
-                  <h3 className="font-display text-lg font-bold text-foreground mb-4">Explore Nearby</h3>
-                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                    {nearbyPlaces.map(({ icon: Icon, label, places }) => (
-                      <div
-                        key={label}
-                        className="rounded-xl border bg-background p-4 hover:border-primary/40 transition-colors"
-                      >
-                        <div className="flex items-center gap-2 mb-3">
-                          <Icon className="h-5 w-5 text-primary" />
-                          <span className="text-sm font-semibold font-body text-foreground">{label}</span>
-                        </div>
-                        <div className="space-y-2">
-                          {places.map((place) => (
-                            <p key={place} className="text-sm text-muted-foreground font-body leading-relaxed">
-                              {place}
-                            </p>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Virtual Tour Tab */}
-            {activeTab === "virtualtour" && project.virtualTour && (
-              <div className="animate-fade-in">
-                <div className="glass-panel p-6 md:p-8">
-                  <div className="flex items-center gap-3 mb-5">
-                    <div className="p-2.5 rounded-xl bg-primary/10">
-                      <Video className="h-5 w-5 text-primary" />
-                    </div>
-                    <h2 className="font-display text-xl md:text-2xl font-bold text-foreground">360 View</h2>
-                  </div>
-                  <p className="text-sm text-muted-foreground font-body mb-4">
-                    Drag left or right to explore the uploaded 360 image.
-                  </p>
-                  <div
-                    className="rounded-xl overflow-hidden border aspect-video relative bg-black cursor-grab active:cursor-grabbing"
-                    onMouseDown={(event) => {
-                      setIsTourDragging(true);
-                      setTourDragStartX(event.clientX);
-                      setTourPanStart(tourPan);
-                    }}
-                    onMouseMove={(event) => {
-                      if (!isTourDragging) return;
-                      const delta = event.clientX - tourDragStartX;
-                      const next = Math.min(100, Math.max(0, tourPanStart - delta * 0.08));
-                      setTourPan(next);
-                    }}
-                    onMouseUp={() => setIsTourDragging(false)}
-                    onMouseLeave={() => setIsTourDragging(false)}
-                    onTouchStart={(event) => {
-                      setIsTourDragging(true);
-                      setTourDragStartX(event.touches[0].clientX);
-                      setTourPanStart(tourPan);
-                    }}
-                    onTouchMove={(event) => {
-                      if (!isTourDragging) return;
-                      const delta = event.touches[0].clientX - tourDragStartX;
-                      const next = Math.min(100, Math.max(0, tourPanStart - delta * 0.08));
-                      setTourPan(next);
-                    }}
-                    onTouchEnd={() => setIsTourDragging(false)}
-                  >
-                    <img
-                      src={processImageSrc(project.virtualTour)}
-                      alt={`${project.name} 360 view`}
-                      className="h-full w-[220%] max-w-none object-cover select-none pointer-events-none"
-                      draggable={false}
-                      style={{ transform: `translateX(${-1.2 * tourPan}%)` }}
-                    />
-                  </div>
-                  <div className="mt-3 flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setTourPan(50)}
-                      className="inline-flex items-center gap-2 text-xs px-3 py-1.5 rounded-full border hover:bg-muted"
-                    >
-                      Reset View
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Mobile CTA (above Similar Projects) */}
-            <div className="glass-panel space-y-3 p-4 md:hidden">
-              <button
-                onClick={() => { trackCta({ ctaType: "book-visit", project: project?.name }); setShowBookVisit(true); }}
-                className="w-full rounded-xl bg-primary py-3 text-sm font-semibold text-primary-foreground"
-              >
-                Book Site Visit
-              </button>
-              <button
-                type="button"
-                onClick={() => { trackCta({ ctaType: "whatsapp", project: project?.name }); setShowWhatsAppGate(true); }}
-                className="w-full rounded-xl bg-whatsapp py-3 text-sm font-semibold text-primary-foreground"
-              >
-                WhatsApp Us
-              </button>
-              <a
-                href={`tel:+91${phoneNumber}`}
-                onClick={() => trackCta({ ctaType: "call", project: project?.name })}
-                className="flex w-full items-center justify-center rounded-xl border py-3 text-sm font-semibold text-foreground"
-              >
-                Call Now
-              </a>
-            </div>
-
-            {/* Similar Projects */}
-            {similar.length > 0 && (
-              <div>
-                <div className="mb-5 flex items-center justify-between gap-3">
-                  <h2 className="font-display text-xl md:text-2xl font-bold text-foreground">Similar Projects</h2>
-                  <div className="flex items-center gap-2 md:hidden">
-                    <button
-                      type="button"
-                      aria-label="Scroll similar projects left"
-                      onClick={() => scrollSimilarProjects("left")}
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-border/70 bg-background text-foreground"
-                    >
-                      <ArrowLeft className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Scroll similar projects right"
-                      onClick={() => scrollSimilarProjects("right")}
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-border/70 bg-background text-foreground"
-                    >
-                      <ChevronRight className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-                <div
-                  ref={similarScrollRef}
-                  className="grid grid-flow-col auto-cols-[86%] gap-4 overflow-x-auto pb-1 snap-x snap-mandatory md:grid-flow-row md:auto-cols-auto md:grid-cols-3 md:overflow-visible"
+              <div className="flex items-center gap-2 lg:hidden">
+                <button
+                  type="button"
+                  aria-label="Scroll similar projects left"
+                  onClick={() => scrollSimilarProjects("left")}
+                  className="inline-flex h-9 w-9 items-center justify-center border border-[#e0d4c8] bg-card text-foreground"
                 >
-                  {similar.map((p, i) => (
-                    <Link
-                      key={p.id}
-                      to={getProjectUrl(p)}
-                      className="group block w-full snap-start glass-panel animate-fade-in overflow-hidden transition-all duration-300 hover:-translate-y-1 hover:shadow-card-hover"
-                      style={{ animationDelay: `${i * 0.1}s` }}
-                    >
-                      <div className="relative aspect-[16/10] overflow-hidden">
-                        <img
-                          src={processImageSrc(p.image)}
-                          alt={p.imageAlt || p.name}
-                          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                          loading="lazy"
-                        />
-                        <span className="absolute top-2 left-2 px-2.5 py-1 text-[10px] font-bold rounded-full bg-primary text-primary-foreground">
-                          {p.status}
-                        </span>
-                      </div>
-                      <div className="p-4">
-                        <h3 className="font-display text-base font-bold text-foreground line-clamp-1">{p.name}</h3>
-                        <div className="flex items-center gap-1 mt-1 text-xs text-muted-foreground font-body">
-                          <MapPin className="h-3 w-3 text-primary" />
-                          {p.location}
-                        </div>
-                        <p className="font-display text-sm font-bold text-primary mt-2">{p.priceRange}</p>
-                      </div>
-                    </Link>
-                  ))}
-                </div>
+                  <ArrowLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Scroll similar projects right"
+                  onClick={() => scrollSimilarProjects("right")}
+                  className="inline-flex h-9 w-9 items-center justify-center border border-[#e0d4c8] bg-card text-foreground"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
               </div>
-            )}
-          </div>
+            </header>
 
-          {/* Sidebar */}
-          <div className="hidden space-y-4 lg:block">
-            <div className="glass-panel sticky top-20 space-y-5 p-6">
-              <div>
-                <p className="text-xs text-muted-foreground font-body uppercase tracking-wider">Starting from</p>
-                <p className="font-display text-2xl font-bold text-primary mt-1">{project.priceRange}</p>
-                <p className="text-xs text-muted-foreground font-body mt-0.5">{project.pricePerSqft}</p>
-              </div>
-
-              <button
-                onClick={() => { trackCta({ ctaType: "book-visit", project: project?.name }); setShowBookVisit(true); }}
-                className="w-full py-3.5 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-all shadow-card hover:shadow-card-hover font-body"
-              >
-                Book Site Visit
-              </button>
-
-              <button
-                type="button"
-                onClick={() => { trackCta({ ctaType: "whatsapp", project: project?.name }); setShowWhatsAppGate(true); }}
-                className="w-full py-3.5 rounded-xl bg-whatsapp text-primary-foreground font-semibold text-sm hover:opacity-90 transition-opacity font-body flex items-center justify-center gap-2"
-              >
-                <Phone className="h-4 w-4" /> WhatsApp Us
-              </button>
-
-
-              <a
-                href={`tel:+91${phoneNumber}`}
-                onClick={() => trackCta({ ctaType: "call", project: project?.name })}
-                className="w-full py-3.5 rounded-xl border font-semibold text-sm transition-colors font-body flex items-center justify-center gap-2 text-foreground hover:bg-muted"
-              >
-                <Phone className="h-4 w-4 text-primary" /> Call Now
-              </a>
-
-              <div className="h-px bg-border" />
-
-              <button
-                onClick={() => isInCompare(project.id) ? removeFromCompare(project.id) : addToCompare(project)}
-                className={`w-full py-3 rounded-xl font-semibold text-sm transition-colors font-body flex items-center justify-center gap-2
-                  ${isInCompare(project.id)
-                    ? "bg-primary text-primary-foreground"
-                    : "border text-foreground hover:bg-muted"
-                  }`}
-              >
-                <GitCompareArrows className="h-4 w-4" />
-                {isInCompare(project.id) ? "Added to Compare" : "Add to Compare"}
-              </button>
-
-              <button
-                onClick={toggleShortlist}
-                className={`w-full py-3 rounded-xl border font-semibold text-sm transition-colors font-body flex items-center justify-center gap-2
-                  ${isShortlisted(project.id) ? "border-primary text-primary" : "text-foreground hover:bg-muted"}`}
-              >
-                <Heart className={`h-4 w-4 ${isShortlisted(project.id) ? "fill-primary text-primary" : ""}`} />
-                {isShortlisted(project.id) ? "Shortlisted" : "Shortlist"}
-              </button>
-
-              {/* RERA Info */}
-              <div className="glass-inset p-4">
-                <div className="mb-2 flex items-center gap-2">
-                  <Shield className="h-4 w-4 text-primary" />
-                  <span className="text-xs font-semibold text-foreground font-body">RERA Number</span>
-                </div>
-                <p className="text-xs text-muted-foreground font-body break-all leading-relaxed select-all" title={project.rera}>
-                  {project.rera}
-                </p>
-              </div>
-
-              {/* Share Project */}
-              <button
-                type="button"
-                onClick={() => setShowShareWhatsAppGate(true)}
-                className="w-full py-3 rounded-xl border font-semibold text-sm transition-colors font-body flex items-center justify-center gap-2 text-foreground hover:bg-muted"
-              >
-                <Share2 className="h-4 w-4 text-primary" /> Share on WhatsApp
-              </button>
-
-              <p className="text-[11px] text-muted-foreground leading-snug">
-                Brochure and cost sheet are not shown here — they are included as links when you use WhatsApp above.
-              </p>
+            <div
+              ref={similarScrollRef}
+              className="grid auto-cols-[78%] grid-flow-col gap-3 overflow-x-auto pb-1 snap-x snap-mandatory sm:auto-cols-[45%] lg:auto-cols-auto lg:grid-flow-row lg:grid-cols-3 lg:gap-4 lg:overflow-visible"
+            >
+              {similar.map((p) => (
+                <Link
+                  key={p.id}
+                  to={getProjectUrl(p)}
+                  className="group snap-start overflow-hidden rounded-xl border border-border bg-card transition"
+                >
+                  <div className="relative aspect-[4/3] overflow-hidden">
+                    <img
+                      src={processImageSrc(p.image)}
+                      alt={p.imageAlt || p.name}
+                      className="h-full w-full object-cover object-center transition duration-700 ease-out group-hover:scale-[1.04]"
+                      loading="lazy"
+                    />
+                    <span className="absolute left-3 top-3 bg-primary px-2.5 py-1 font-body text-[10px] font-bold uppercase tracking-wide text-primary-foreground">
+                      {p.status}
+                    </span>
+                  </div>
+                  <div className="p-4">
+                    <h3 className="line-clamp-2 font-display text-lg font-semibold leading-snug text-foreground">
+                      {getProjectPublicName(p)}
+                    </h3>
+                    <div className="mt-1.5 flex items-center gap-1.5 font-body text-xs text-muted-foreground">
+                      <MapPin className="h-3.5 w-3.5 shrink-0 text-primary" />
+                      <span className="line-clamp-1">{p.location}</span>
+                    </div>
+                  </div>
+                </Link>
+              ))}
             </div>
           </div>
-        </div>
-      </div>
+        </section>
+      ) : null}
 
       <SiteFooter />
 
-      <div className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] left-3 right-3 z-50 md:hidden">
-        <div className="grid grid-cols-4 gap-2 rounded-2xl border border-border/60 bg-background/95 p-2 shadow-[0_16px_40px_-18px_rgba(0,0,0,0.38)] backdrop-blur-xl">
-          <a
-            href={`tel:+91${phoneNumber}`}
-            onClick={() => trackCta({ ctaType: "call", project: project?.name })}
-            className="inline-flex flex-col items-center justify-center gap-1 rounded-xl border border-border/70 py-2 text-[11px] font-semibold text-foreground"
-          >
-            <Phone className="h-4 w-4 text-primary" />
-            Call
-          </a>
-          <button
-            type="button"
-            onClick={() => { trackCta({ ctaType: "whatsapp", project: project?.name }); setShowWhatsAppGate(true); }}
-            className="inline-flex flex-col items-center justify-center gap-1 rounded-xl border border-border/70 py-2 text-[11px] font-semibold text-foreground"
-          >
-            <MessageCircle className="h-4 w-4 text-primary" />
-            WhatsApp
-          </button>
-          <button
-            type="button"
-            onClick={() => { trackCta({ ctaType: "book-visit", project: project?.name }); setShowBookVisit(true); }}
-            className="inline-flex flex-col items-center justify-center gap-1 rounded-xl bg-primary py-2 text-[11px] font-semibold text-primary-foreground"
-          >
-            <Calendar className="h-4 w-4" />
-            Visit
-          </button>
-          <button
-            type="button"
-            onClick={toggleShortlist}
-            className={`inline-flex flex-col items-center justify-center gap-1 rounded-xl border py-2 text-[11px] font-semibold transition-colors ${
-              isShortlisted(project.id)
-                ? "border-primary/60 bg-primary/10 text-primary"
-                : "border-border/70 text-foreground"
-            }`}
-          >
-            <Heart className={`h-4 w-4 ${isShortlisted(project.id) ? "fill-primary text-primary" : ""}`} />
-            {isShortlisted(project.id) ? "Saved" : "Save"}
-          </button>
-        </div>
+      <ProjectLandingEnquire project={project} />
+
+      {showLoginModal ? (
+        <Suspense fallback={null}>
+          <LoginModal
+            open={showLoginModal}
+            onClose={() => setShowLoginModal(false)}
+            title={
+              loginModalContext === "brochure"
+                ? "Login to download brochure"
+                : "Login to save project"
+            }
+            description={
+              loginModalContext === "brochure"
+                ? "Enter your name and mobile number. We will send a one-time code."
+                : "Enter your name and mobile number to save this project."
+            }
+            onSuccess={() => {
+              window.dispatchEvent(new Event(getAuthChangeEventName()));
+            }}
+          />
+        </Suspense>
+      ) : null}
+
+      <FloorPlanLeadModal
+        open={showBrochureLoginModal}
+        onClose={() => setShowBrochureLoginModal(false)}
+        project={project}
+        onSuccess={() => {
+          window.dispatchEvent(new Event(getAuthChangeEventName()));
+        }}
+      />
+
+      {false && isComparePromoEnabled() ? (
+        <ProjectComparePromo
+          project={project}
+          isInCompare={isInCompare(project.id)}
+          compareCount={compareList.length}
+          onToggleCompare={() =>
+            isInCompare(project.id)
+              ? removeFromCompare(project.id)
+              : addToCompare(project)
+          }
+        />
+      ) : null}
+
+      {/* Mobile floating footer */}
+      <div className="md:hidden">
+        <FloatingFooter
+          items={[
+            {
+              id: "save",
+              label: isShortlisted(project.id) ? "Saved" : "Save",
+              icon: (
+                <Heart
+                  className={isShortlisted(project.id) ? "fill-current" : undefined}
+                />
+              ),
+              accent: "primary",
+              onClick: () => {
+                void handleSaveProject();
+              },
+            },
+            {
+              id: "brochure",
+              label: "Brochure",
+              icon: <Download className="h-5 w-5" />,
+              accent: "primary",
+              onClick: () => handleDownloadBrochure("Download Brochure"),
+            },
+            {
+              id: "search",
+              label: "Custom Search",
+              icon: <Search className="h-5 w-5" />,
+              accent: "primary",
+              onClick: () => setShowCustomSearch(true),
+            },
+          ]}
+        />
+        <div
+          className="h-[calc(5.5rem+env(safe-area-inset-bottom,0px))]"
+          aria-hidden
+        />
       </div>
 
       {showBookVisit && (
@@ -1151,21 +1816,53 @@ export default function ProjectDetail() {
         />
       )}
 
-      <WhatsAppLeadGate
-        isOpen={showWhatsAppGate}
-        onClose={() => setShowWhatsAppGate(false)}
-        whatsappUrl={whatsappUrl}
-        projectInterested={project.name}
-        location={project.location || "WhyPropz"}
-      />
+      {showCustomSearch ? (
+        <Suspense fallback={null}>
+          <CustomSearchModal
+            open={showCustomSearch}
+            onClose={() => setShowCustomSearch(false)}
+            context={{
+              leadSource: "Project Floating - Custom Search",
+              pageType: "project",
+              projectId: String(project.id),
+              projectName: displayName || project.name,
+              location: project.location || project.area,
+              submitLabel: "Find My Property",
+              successMessage: "Our Property Expert will contact you shortly.",
+            }}
+            onSuccess={() => {
+              setShowCustomSearch(false);
+              toast({
+                title: "Request received",
+                description: "Our Property Expert will contact you shortly.",
+              });
+            }}
+          />
+        </Suspense>
+      ) : null}
 
-      <WhatsAppLeadGate
-        isOpen={showShareWhatsAppGate}
-        onClose={() => setShowShareWhatsAppGate(false)}
-        whatsappUrl={shareUrl}
-        projectInterested={`${project.name} Share on WhatsApp`}
-        location={project.location || "WhyPropz"}
-      />
+      {showBrochureReady && brochureAbs ? (
+        <Suspense fallback={null}>
+          <BrochureReadyModal
+            open={showBrochureReady}
+            onClose={() => setShowBrochureReady(false)}
+            brochureUrl={brochureAbs}
+            projectName={displayName}
+            onOpenBrochure={() => {
+              openBrochurePdf(brochureAbs);
+              void trackBrochureDownload({
+                projectId: String(project.id),
+                projectName: displayName || project.name,
+                brochureUrl: brochureAbs,
+                source: "Grab Lowest Cost - Download Again",
+                phone: getStoredUser()?.phone,
+                deviceType: getDeviceType(),
+              });
+            }}
+          />
+        </Suspense>
+      ) : null}
+
     </div>
   );
 }

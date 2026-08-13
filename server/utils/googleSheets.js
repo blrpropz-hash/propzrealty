@@ -168,13 +168,44 @@ const appendSiteVisitSheet = async (payload) => {
 };
 
 /**
- * Why Propz (projectInterested contains "whypropz") —
+ * Why Propz spreadsheet ("propz why us") — three tabs in one workbook:
+ *   Why Propz CTAs → general WhyPropz CTAs
+ *   Brochure downloads → brochure / Grab Lowest Cost
+ *   Custom Search → Custom Search form
  * Columns: Timestamp, Name, Phone, Email, Project interested, Location, Source, Budget, Note, Record id
  */
-const appendWhyPropzSheet = async (payload) => {
+const classifyWhyPropzSheetKind = (payload = {}) => {
+  if (payload.sheetKind === 'brochure' || payload.sheetKind === 'custom_search' || payload.sheetKind === 'whypropz') {
+    return payload.sheetKind;
+  }
+  const hay = `${payload.projectInterested || ''} ${payload.leadSource || ''} ${payload.source || ''} ${payload.note || ''}`.toLowerCase();
+  if (hay.includes('brochure') || hay.includes('grab lowest')) return 'brochure';
+  if (hay.includes('custom search')) return 'custom_search';
+  return 'whypropz';
+};
+
+const resolveWhyPropzTabName = (sheetKind) => {
+  if (sheetKind === 'brochure') {
+    return (
+      String(process.env.GOOGLE_SHEETS_WHYPROPZ_BROCHURE_TAB || 'Brochure downloads').trim() ||
+      'Brochure downloads'
+    );
+  }
+  if (sheetKind === 'custom_search') {
+    return (
+      String(process.env.GOOGLE_SHEETS_WHYPROPZ_CUSTOM_SEARCH_TAB || 'Custom Search').trim() ||
+      'Custom Search'
+    );
+  }
+  return String(process.env.GOOGLE_SHEETS_WHYPROPZ_TAB || 'Why Propz CTAs').trim() || 'Why Propz CTAs';
+};
+
+const appendWhyPropzSheet = async (payload = {}) => {
   const id = String(process.env.GOOGLE_SHEETS_WHYPROPZ_SPREADSHEET_ID || '').trim();
-  const tab = process.env.GOOGLE_SHEETS_WHYPROPZ_TAB || 'Sheet1';
   if (!getJwtAuth() || !id) return;
+
+  const sheetKind = classifyWhyPropzSheetKind(payload);
+  const tab = resolveWhyPropzTabName(sheetKind);
 
   const now = new Date();
   const row = [
@@ -193,14 +224,19 @@ const appendWhyPropzSheet = async (payload) => {
   try {
     await appendRow(id, tab, row);
   } catch (err) {
-    logSheetsError('WhyPropz row', err);
+    logSheetsError(`WhyPropz ${sheetKind} row (${tab})`, err);
   }
 };
 
-const isWhyPropzLead = (projectInterested) =>
-  String(projectInterested || '')
-    .toLowerCase()
-    .includes('whypropz');
+/** Any lead that belongs in the WhyPropz workbook (any of the three tabs). */
+const isWhyPropzLead = (projectInterested, leadSource = '') => {
+  const hay = `${projectInterested || ''} ${leadSource || ''}`.toLowerCase();
+  return (
+    hay.includes('whypropz') ||
+    hay.includes('custom search') ||
+    hay.includes('brochure')
+  );
+};
 
 /**
  * WhatsApp leads (source === "WhatsApp") —
@@ -216,8 +252,8 @@ const appendWhatsAppSheet = async (payload) => {
     formatTimestampIST(now),
     payload.name || '',
     String(payload.phone || ''),
-    payload.projectInterested || '',
-    payload.location || '',
+    payload.projectInterested || payload.projectName || '',
+    payload.location || payload.pageUrl || '',
     payload.leadId || '',
   ];
 
@@ -225,6 +261,60 @@ const appendWhatsAppSheet = async (payload) => {
     await appendRow(id, tab, row);
   } catch (err) {
     logSheetsError('WhatsApp lead row', err);
+  }
+};
+
+const formatDateIST = (date = new Date()) =>
+  new Intl.DateTimeFormat('en-IN', {
+    timeZone: IST,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date instanceof Date ? date : new Date(date));
+
+const formatTimeIST = (date = new Date()) =>
+  new Intl.DateTimeFormat('en-IN', {
+    timeZone: IST,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  }).format(date instanceof Date ? date : new Date(date));
+
+/**
+ * Floating / form capture leads —
+ * Columns: Date, Time, Name, Phone, Project, Page, Lead Source, Device, Status
+ * Uses GOOGLE_SHEETS_FORM_LEADS_* with fallback to WhyPropz sheet.
+ */
+const appendLeadCaptureSheet = async (payload) => {
+  const id = String(
+    process.env.GOOGLE_SHEETS_FORM_LEADS_SPREADSHEET_ID ||
+      process.env.GOOGLE_SHEETS_WHYPROPZ_SPREADSHEET_ID ||
+      '',
+  ).trim();
+  const tab =
+    process.env.GOOGLE_SHEETS_FORM_LEADS_TAB ||
+    process.env.GOOGLE_SHEETS_WHYPROPZ_TAB ||
+    'Sheet1';
+  if (!getJwtAuth() || !id) return;
+
+  const now = new Date();
+  const row = [
+    formatDateIST(now),
+    formatTimeIST(now),
+    payload.name || '',
+    String(payload.phone || ''),
+    payload.projectName || payload.projectInterested || '',
+    payload.pageUrl || payload.pageType || '',
+    payload.leadSource || payload.source || '',
+    payload.deviceType || '',
+    payload.status || 'New',
+  ];
+
+  try {
+    await appendRow(id, tab, row);
+  } catch (err) {
+    logSheetsError('Form lead capture row', err);
   }
 };
 
@@ -344,11 +434,54 @@ const SHEET_INTEGRATIONS = [
   },
   {
     kind: 'why-propz',
-    title: 'Why Propz / marketing leads',
-    description: 'Leads whose “project interested” contains whypropz (e.g. Why Propz CTAs).',
+    title: 'Why Propz workbook',
+    description:
+      'Same spreadsheet, three tabs — Why Propz CTAs, Brochure downloads, Custom Search.',
     envSpreadsheet: 'GOOGLE_SHEETS_WHYPROPZ_SPREADSHEET_ID',
     envTab: 'GOOGLE_SHEETS_WHYPROPZ_TAB',
-    defaultTab: 'Sheet1',
+    defaultTab: 'Why Propz CTAs',
+    endColumn: 'J',
+    columns: [
+      'Timestamp (IST)',
+      'Name',
+      'Phone',
+      'Email',
+      'Project interested',
+      'Location',
+      'Source',
+      'Budget',
+      'Note',
+      'Record id',
+    ],
+  },
+  {
+    kind: 'why-propz-brochure',
+    title: 'Why Propz — Brochure downloads',
+    description: 'Brochure / Grab Lowest Cost downloads in the WhyPropz spreadsheet.',
+    envSpreadsheet: 'GOOGLE_SHEETS_WHYPROPZ_SPREADSHEET_ID',
+    envTab: 'GOOGLE_SHEETS_WHYPROPZ_BROCHURE_TAB',
+    defaultTab: 'Brochure downloads',
+    endColumn: 'J',
+    columns: [
+      'Timestamp (IST)',
+      'Name',
+      'Phone',
+      'Email',
+      'Project interested',
+      'Location',
+      'Source',
+      'Budget',
+      'Note',
+      'Record id',
+    ],
+  },
+  {
+    kind: 'why-propz-custom-search',
+    title: 'Why Propz — Custom Search',
+    description: 'Custom Search form leads in the WhyPropz spreadsheet.',
+    envSpreadsheet: 'GOOGLE_SHEETS_WHYPROPZ_SPREADSHEET_ID',
+    envTab: 'GOOGLE_SHEETS_WHYPROPZ_CUSTOM_SEARCH_TAB',
+    defaultTab: 'Custom Search',
     endColumn: 'J',
     columns: [
       'Timestamp (IST)',
@@ -438,13 +571,13 @@ const listSheetIntegrationsOverview = () =>
 const previewIntegrationSheet = async (kind, maxRows = 40) => {
   const def = SHEET_INTEGRATIONS.find((k) => k.kind === kind);
   if (!def) {
-    return { ok: false, error: 'Unknown integration kind' };
+    return { ok: false, errorCode: 'unknown_integration', error: 'Unknown integration kind' };
   }
 
   const spreadsheetId = String(process.env[def.envSpreadsheet] || '').trim();
   const auth = getJwtAuth();
   if (!auth || !spreadsheetId) {
-    return { ok: false, error: 'Spreadsheet not configured or Sheets credentials missing' };
+    return { ok: false, errorCode: 'not_configured', error: 'Spreadsheet not configured or Sheets credentials missing' };
   }
 
   let tabName = String(process.env[def.envTab] || '').trim() || def.defaultTab;
@@ -486,7 +619,8 @@ const previewIntegrationSheet = async (kind, maxRows = 40) => {
     logSheetsError(`preview ${kind}`, err);
     return {
       ok: false,
-      error: err && err.message ? err.message : String(err),
+      errorCode: 'upstream_error',
+      error: 'Failed to load sheet preview',
     };
   }
 };
@@ -496,6 +630,7 @@ module.exports = {
   appendSiteVisitSheet,
   appendWhyPropzSheet,
   appendWhatsAppSheet,
+  appendLeadCaptureSheet,
   appendUserSheet,
   appendProjectSheet,
   isWhyPropzLead,

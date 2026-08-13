@@ -15,11 +15,22 @@ export default {
     },
     extend: {
       fontFamily: {
-        sans: ['"Montserrat"', "system-ui", "sans-serif"],
-        display: ['"Playfair Display"', "serif"],
-        body: ['"Montserrat"', "system-ui", "sans-serif"],
+        sans: ['"Manrope"', "system-ui", "sans-serif"],
+        display: ['"Playfair Display"', "Georgia", "serif"],
+        body: ['"Manrope"', "system-ui", "sans-serif"],
       },
       colors: {
+        luxury: {
+          primary: "#6E0901",
+          "primary-hover": "#5A0701",
+          bg: "#F5ECDD",
+          alt: "#F5ECDD",
+          border: "#E6D9C8",
+          heading: "#2B211D",
+          body: "#5F5752",
+          muted: "#8A8078",
+          accent: "#C8A15A",
+        },
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",
         ring: "hsl(var(--ring))",
@@ -109,6 +120,8 @@ export default {
         "card-hover": "0 4px 12px hsl(222 20% 12% / 0.08), 0 20px 40px -12px hsl(222 20% 12% / 0.12)",
         hero: "0 24px 64px -12px hsl(222 30% 8% / 0.35)",
         soft: "0 2px 8px -2px hsl(222 20% 12% / 0.06)",
+        "luxury-soft": "0 4px 24px -8px rgba(43, 33, 29, 0.08)",
+        "luxury-lg": "0 12px 40px -16px rgba(43, 33, 29, 0.14)",
         glass:
           "0 0 0 1px hsl(var(--border) / 0.35), 0 8px 32px -8px hsl(222 25% 12% / 0.12), inset 0 1px 0 hsl(0 0% 100% / 0.45)",
         "glass-lg":

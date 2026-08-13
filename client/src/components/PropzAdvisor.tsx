@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowRight, Loader2, Lock, LogIn, MessageCircle, Send, Sparkles, X } from "lucide-react";
-import { getProjects, type Project } from "@/services/projectService";
+import { ArrowRight, Loader2, MessageCircle, Send, Sparkles, X } from "lucide-react";
+import { getProjects, getProjectById, type Project } from "@/services/projectService";
 import { projects as staticProjects } from "@/data/projects";
 import {
+  answerProjectQuestion,
   buildSearchParamsFromQuestion,
   retrieveProjectsRag,
   synthesizeRagAnswer,
   type RagHit,
 } from "@/lib/propertyRag";
+import {
+  findProjectInCatalog,
+  getProjectRouteLookupKeys,
+  isProjectDetailPath,
+} from "@/lib/resolveProjectFromRoute";
 import { apiClient } from "@/lib/apiClient";
 import {
   clearAuthSession,
@@ -28,88 +34,70 @@ type AdvisorMode = "project" | "global";
 const LOGGED_IN_WELCOME_GLOBAL =
   "You’re signed in — ask about Bengaluru listings in plain language. Say apartment, villa, or plot so we don’t mix categories. RERA numbers are copied from each listing (never guessed). Try: “3 BHK under ₹2 Cr in Whitefield”, “plots with RERA near Sarjapur”.";
 
-function slugifyKey(value?: string | null) {
-  return String(value || "")
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9\s-]/g, "")
-    .replace(/\s+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
+const GUEST_WELCOME_GLOBAL =
+  "Hi! Ask about Bengaluru properties in plain language — budget, BHK, area, or project name. Try: “3 BHK under ₹2 Cr in Whitefield”, “new launch villas near Sarjapur”, or “plots with RERA in Hoskote”.";
 
-/** First path segment after `/projects/` (decoded). Empty if not a project detail path. */
-function pathSegmentFromProjectDetailPath(pathname: string): string {
-  const m = /^\/projects\/([^/]+)\/?$/.exec(pathname);
-  return m?.[1] ? decodeURIComponent(m[1]) : "";
-}
-
-function findProjectInList(projects: Project[], pathSegment: string, pidFromQuery: string | null): Project | null {
-  if (!projects.length) return null;
-  const pid = (pidFromQuery || "").trim();
-  const seg = (pathSegment || "").trim();
-
-  if (pid) {
-    const byPid = projects.find((p) => {
-      const id = String(p.id || p._id || "");
-      return id === pid;
-    });
-    if (byPid) return byPid;
+function getWelcomeMessage(project: Project | null, loggedIn: boolean): string {
+  if (project?.name) {
+    return loggedIn
+      ? `You’re on ${project.name} — ask only about this listing. Replies use the project data on file (AI when the server is configured; otherwise a short factual summary). If something isn’t in the data, you’ll see “Information not available in the listing data.”`
+      : `Ask about ${project.name} — price, possession, RERA, amenities, and configurations. Answers come from our listing data.`;
   }
-
-  if (seg) {
-    const bySlugExact = projects.find((p) => p.slug && String(p.slug).toLowerCase() === seg.toLowerCase());
-    if (bySlugExact) return bySlugExact;
-    const bySlugKey = projects.find((p) => slugifyKey(p.slug) === slugifyKey(seg));
-    if (bySlugKey) return bySlugKey;
-    const byNameKey = projects.find((p) => slugifyKey(p.name) === slugifyKey(seg));
-    if (byNameKey) return byNameKey;
-    const byId = projects.find((p) => String(p.id || p._id || "") === seg);
-    if (byId) return byId;
-  }
-
-  return null;
-}
-
-function getWelcomeMessage(project: Project | null): string {
-  if (!project?.name) return LOGGED_IN_WELCOME_GLOBAL;
-  return `You’re on ${project.name} — ask only about this listing. Replies use the project data on file (AI when the server is configured; otherwise a short factual summary). If something isn’t in the data, you’ll see “Information not available in the listing data.”`;
+  return loggedIn ? LOGGED_IN_WELCOME_GLOBAL : GUEST_WELCOME_GLOBAL;
 }
 
 export default function PropzAdvisor() {
   const navigate = useNavigate();
   const location = useLocation();
-  const params = useParams();
+  const { slug: routeSlug, id: routeId } = useParams<{
+    area?: string;
+    slug?: string;
+    id?: string;
+  }>();
   const [searchParams] = useSearchParams();
 
-  const pathSegment = useMemo(() => pathSegmentFromProjectDetailPath(location.pathname), [location.pathname]);
   const pidFromQuery = searchParams.get("pid");
-  const paramIdFromRoute = (pathSegment || params.id || "").trim();
+  const isOnProjectPage = isProjectDetailPath(location.pathname);
+  const routeLookupKeys = useMemo(
+    () =>
+      getProjectRouteLookupKeys({
+        slug: routeSlug,
+        id: routeId,
+        pidFromQuery,
+      }),
+    [routeSlug, routeId, pidFromQuery],
+  );
 
   const [open, setOpen] = useState(false);
   /** `null` = verifying with API; only `true` after GET /auth/me succeeds (not just localStorage). */
   const [sessionOk, setSessionOk] = useState<boolean | null>(null);
   const loggedIn = sessionOk === true;
+  const hideOnRoute =
+    location.pathname.startsWith("/admin") || location.pathname.startsWith("/developer");
   const loginHref = `/login?redirect=${encodeURIComponent(`${location.pathname}${location.search || ""}`)}`;
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [pageProject, setPageProject] = useState<Project | null>(null);
+  const [pageProjectLoading, setPageProjectLoading] = useState(false);
   const [messages, setMessages] = useState<Msg[]>([
     {
       id: "welcome",
       role: "assistant",
-      text: LOGGED_IN_WELCOME_GLOBAL,
+      text: GUEST_WELCOME_GLOBAL,
     },
   ]);
   const endRef = useRef<HTMLDivElement>(null);
   const focusVerifyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const currentProject = useMemo(
-    () => findProjectInList(projects, paramIdFromRoute, pidFromQuery),
-    [projects, paramIdFromRoute, pidFromQuery],
+  const catalogProject = useMemo(
+    () => findProjectInCatalog(projects, routeLookupKeys),
+    [projects, routeLookupKeys],
   );
 
-  const advisorMode: AdvisorMode = currentProject ? "project" : "global";
+  const currentProject = pageProject ?? catalogProject;
+
+  const advisorMode: AdvisorMode = isOnProjectPage && currentProject ? "project" : "global";
 
   const verifySession = useCallback(async () => {
     if (!isSiteUserLoggedIn()) {
@@ -151,12 +139,6 @@ export default function PropzAdvisor() {
   }, [verifySession]);
 
   useEffect(() => {
-    if (sessionOk === false) {
-      setOpen(false);
-    }
-  }, [sessionOk]);
-
-  useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
@@ -172,11 +154,47 @@ export default function PropzAdvisor() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!isOnProjectPage || routeLookupKeys.length === 0) {
+      setPageProject(null);
+      setPageProjectLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setPageProjectLoading(true);
+
+    (async () => {
+      for (const key of routeLookupKeys) {
+        try {
+          const fetched = await getProjectById(key);
+          if (!cancelled && fetched) {
+            setPageProject(fetched);
+            setPageProjectLoading(false);
+            return;
+          }
+        } catch {
+          // try next lookup key
+        }
+      }
+
+      if (!cancelled) {
+        const fallback = findProjectInCatalog(projects, routeLookupKeys);
+        setPageProject(fallback);
+        setPageProjectLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOnProjectPage, routeLookupKeys.join("|"), projects]);
+
   /** Reset thread when route or resolved project context changes (avoid mixing global / project chats). */
   useEffect(() => {
-    if (sessionOk !== true) return;
-    setMessages([{ id: "welcome", role: "assistant", text: getWelcomeMessage(currentProject) }]);
-  }, [location.pathname, location.search, sessionOk, currentProject?.id]);
+    if (sessionOk === null) return;
+    setMessages([{ id: "welcome", role: "assistant", text: getWelcomeMessage(currentProject, loggedIn) }]);
+  }, [location.pathname, location.search, sessionOk, loggedIn, currentProject?.id, currentProject?.name]);
 
   useEffect(() => {
     if (open && loggedIn) {
@@ -197,11 +215,13 @@ export default function PropzAdvisor() {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, open]);
 
-  const corpusReady = advisorMode === "project" ? Boolean(currentProject) : projects.length > 0;
+  const corpusReady =
+    advisorMode === "project"
+      ? Boolean(currentProject) && !pageProjectLoading
+      : projects.length > 0;
 
   const runQuery = useCallback(
     async (q: string) => {
-      if (!loggedIn) return;
       const trimmed = q.trim();
       if (!trimmed || !corpusReady) return;
 
@@ -214,22 +234,28 @@ export default function PropzAdvisor() {
 
       try {
         if (advisorMode === "project" && currentProject) {
-          const historyForApi = [...messages, userMsg]
-            .filter((m) => m.id !== "welcome")
-            .filter((m) => m.role === "user" || m.role === "assistant")
-            .map((m) => ({ role: m.role, content: m.text }));
-
           let assistantText: string;
-          try {
-            const { data } = await apiClient.post<{ text: string }>("/advisor/project-chat", {
-              project: currentProject,
-              messages: historyForApi,
-            });
-            assistantText = (data.text || "").trim();
-            if (!assistantText) throw new Error("empty");
-          } catch {
-            const hits = retrieveProjectsRag(trimmed, [currentProject], 8);
-            assistantText = synthesizeRagAnswer(trimmed, hits);
+
+          if (loggedIn) {
+            const historyForApi = [...messages, userMsg]
+              .filter((m) => m.id !== "welcome")
+              .filter((m) => m.role === "user" || m.role === "assistant")
+              .map((m) => ({ role: m.role, content: m.text }));
+
+            try {
+              const { data } = await apiClient.post<{ text: string }>("/advisor/project-chat", {
+                projectId: projectId || undefined,
+                // Compatibility: server extracts id from project and loads facts from DB.
+                project: { _id: currentProject._id || currentProject.id, id: currentProject.id || currentProject._id },
+                messages: historyForApi,
+              });
+              assistantText = (data.text || "").trim();
+              if (!assistantText) throw new Error("empty");
+            } catch {
+              assistantText = answerProjectQuestion(trimmed, currentProject);
+            }
+          } else {
+            assistantText = answerProjectQuestion(trimmed, currentProject);
           }
 
           setMessages((prev) => [
@@ -237,34 +263,38 @@ export default function PropzAdvisor() {
             { id: `a-${Date.now()}`, role: "assistant", text: assistantText },
           ]);
 
-          void trackUserActivity({
-            action: "advisor.query",
-            entityType: "rag_advisor",
-            details: trimmed.slice(0, 120),
-            metadata: {
-              query: trimmed.slice(0, 500),
-              projectId,
-              mode: "project" as const,
-            },
-          });
+          if (loggedIn) {
+            void trackUserActivity({
+              action: "advisor.query",
+              entityType: "rag_advisor",
+              details: trimmed.slice(0, 120),
+              metadata: {
+                query: trimmed.slice(0, 500),
+                projectId,
+                mode: "project" as const,
+              },
+            });
+          }
         } else {
           await new Promise((r) => setTimeout(r, 0));
           const hits = retrieveProjectsRag(trimmed, projects, 8);
           const text = synthesizeRagAnswer(trimmed, hits);
           setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: "assistant", text, hits }]);
 
-          void trackUserActivity({
-            action: "advisor.query",
-            entityType: "rag_advisor",
-            details: trimmed.slice(0, 120),
-            metadata: {
-              query: trimmed.slice(0, 500),
-              projectId: projectId || "",
-              mode: "global" as const,
-              hitCount: hits.length,
-              topId: hits[0]?.project.id,
-            },
-          });
+          if (loggedIn) {
+            void trackUserActivity({
+              action: "advisor.query",
+              entityType: "rag_advisor",
+              details: trimmed.slice(0, 120),
+              metadata: {
+                query: trimmed.slice(0, 500),
+                projectId: projectId || "",
+                mode: "global" as const,
+                hitCount: hits.length,
+                topId: hits[0]?.project.id,
+              },
+            });
+          }
         }
       } finally {
         setBusy(false);
@@ -299,30 +329,33 @@ export default function PropzAdvisor() {
   }, [currentProject]);
 
   const dialogTitle = useMemo(() => {
-    if (!loggedIn) return currentProject ? `Ask about ${currentProject.name} (locked)` : "Search projects (locked)";
-    return currentProject ? `Ask about ${currentProject.name}` : "Search projects";
-  }, [loggedIn, currentProject]);
+    return currentProject ? `Ask about ${currentProject.name}` : "Property assistant";
+  }, [currentProject]);
 
   const dialogSubtitle = useMemo(() => {
-    if (!loggedIn) {
-      return currentProject
-        ? `Log in to ask questions about ${currentProject.name} using listing data.`
-        : "Log in to unlock project assistant search.";
+    if (isOnProjectPage && pageProjectLoading) {
+      return "Loading this project’s details…";
     }
-    return currentProject
-      ? "AI answers from this listing’s data only (server-powered). No other projects. No links or off-site suggestions in replies."
-      : "Natural-language search over live listings — budget, BHK, area, RERA, and more.";
-  }, [loggedIn, currentProject]);
+    if (currentProject) {
+      return loggedIn
+        ? `Only ${currentProject.name} — price, possession, RERA, amenities, floor plans, and FAQs from this listing.`
+        : `Only ${currentProject.name} — answers from this listing’s data (price, RERA, amenities, configurations).`;
+    }
+    if (isOnProjectPage) {
+      return "We couldn’t load this project yet. Try refreshing the page, or browse all projects.";
+    }
+    return "Ask in plain language — budget, BHK, area, or project type. We match live Propz listings.";
+  }, [loggedIn, currentProject, isOnProjectPage, pageProjectLoading]);
 
   const inputPlaceholder = currentProject
     ? "Ask about this project’s price, possession, RERA, amenities…"
     : "Ask about location, budget, BHK, possession…";
 
-  const launcherAria = loggedIn
-    ? currentProject
-      ? `Open assistant for ${currentProject.name}`
-      : "Open Propz Realty search assistant"
-    : "Open Propz Realty assistant (locked)";
+  const launcherAria = currentProject
+    ? `Open assistant for ${currentProject.name}`
+    : "Open Propz Realty property assistant";
+
+  if (hideOnRoute) return null;
 
   return (
     <>
@@ -333,11 +366,6 @@ export default function PropzAdvisor() {
         aria-label={launcherAria}
       >
         <MessageCircle className="h-7 w-7 md:h-8 md:w-8" strokeWidth={1.75} />
-        {!loggedIn ? (
-          <span className="absolute -right-0.5 -top-0.5 flex h-5 w-5 items-center justify-center rounded-full border border-background bg-muted text-[10px] text-foreground shadow-sm">
-            <Lock className="h-2.5 w-2.5" aria-hidden />
-          </span>
-        ) : null}
       </button>
 
       {open ? (
@@ -372,71 +400,61 @@ export default function PropzAdvisor() {
               </button>
             </div>
 
-            {loggedIn ? (
-              <ScrollArea className="min-h-[240px] flex-1 px-4 py-3 md:min-h-[320px]">
-                <div className="space-y-4 pr-2">
-                  {messages.map((m) => (
-                    <div
-                      key={m.id}
-                      className={cn(
-                        "rounded-2xl px-4 py-3 text-sm leading-relaxed",
-                        m.role === "user"
-                          ? "ml-8 border border-white/10 bg-white/10 text-white"
-                          : "mr-4 border border-white/5 bg-white/[0.04] text-white/90",
-                      )}
-                    >
-                      <p className="whitespace-pre-wrap font-body">{m.text}</p>
-                      {m.hits && m.hits.length > 0 && advisorMode === "global" ? (
-                        <div className="mt-3 space-y-2 border-t border-white/10 pt-3">
-                          {m.hits.slice(0, 4).map((h) => (
-                            <button
-                              key={h.project.id}
-                              type="button"
-                              onClick={() => {
-                                navigate(getProjectUrl(h.project));
-                                setOpen(false);
-                              }}
-                              className="flex w-full items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-left text-xs text-white/90 transition-colors hover:bg-white/10"
-                            >
-                              <span className="line-clamp-1 font-medium">{h.project.name}</span>
-                              <ArrowRight className="h-3.5 w-3.5 shrink-0 opacity-60" />
-                            </button>
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
-                  ))}
-                  {busy ? (
-                    <div className="flex items-center gap-2 rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white/70">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      {advisorMode === "project" ? "Thinking…" : "Looking up listings…"}
-                    </div>
-                  ) : null}
-                  <div ref={endRef} />
-                </div>
-              </ScrollArea>
-            ) : (
-              <div className="flex flex-1 flex-col justify-center gap-5 px-5 py-8 md:py-10">
-                <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-5 text-center">
-                  <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/20">
-                    <Lock className="h-6 w-6 text-primary" strokeWidth={1.75} />
+            <ScrollArea className="min-h-[240px] flex-1 px-4 py-3 md:min-h-[320px]">
+              <div className="space-y-4 pr-2">
+                {messages.map((m) => (
+                  <div
+                    key={m.id}
+                    className={cn(
+                      "rounded-2xl px-4 py-3 text-sm leading-relaxed",
+                      m.role === "user"
+                        ? "ml-8 border border-white/10 bg-white/10 text-white"
+                        : "mr-4 border border-white/5 bg-white/[0.04] text-white/90",
+                    )}
+                  >
+                    <p className="whitespace-pre-wrap font-body">{m.text}</p>
+                    {m.hits && m.hits.length > 0 && advisorMode === "global" ? (
+                      <div className="mt-3 space-y-2 border-t border-white/10 pt-3">
+                        {m.hits.slice(0, 4).map((h) => (
+                          <button
+                            key={h.project.id}
+                            type="button"
+                            onClick={() => {
+                              navigate(getProjectUrl(h.project));
+                              setOpen(false);
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-left text-xs text-white/90 transition-colors hover:bg-white/10"
+                          >
+                            <span className="line-clamp-1 font-medium">{h.project.name}</span>
+                            <ArrowRight className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
                   </div>
-                  <p className="font-display text-lg font-semibold text-white">Please log in to continue</p>
-                  <p className="mt-2 text-sm leading-relaxed text-white/65">
-                    Sign in to use the Propz Realty assistant for smart project matches by budget, area, and BHK.
-                  </p>
-                  <Button asChild className="mt-5 w-full rounded-xl" size="lg">
-                    <Link to={loginHref} onClick={() => setOpen(false)}>
-                      <LogIn className="mr-2 h-4 w-4" />
-                      Log in
-                    </Link>
-                  </Button>
-                </div>
+                ))}
+                {busy ? (
+                  <div className="flex items-center gap-2 rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white/70">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    {advisorMode === "project" ? "Thinking…" : "Looking up listings…"}
+                  </div>
+                ) : null}
+                <div ref={endRef} />
               </div>
-            )}
+            </ScrollArea>
 
-            {loggedIn ? (
-              <div className="border-t border-white/10 bg-black/20 px-4 py-3">
+            {!loggedIn ? (
+              <div className="border-t border-white/10 bg-white/[0.03] px-4 py-2.5">
+                <p className="text-center text-[11px] text-white/50">
+                  <Link to={loginHref} className="font-medium text-primary underline-offset-2 hover:underline" onClick={() => setOpen(false)}>
+                    Log in
+                  </Link>{" "}
+                  to book site visits and save shortlists.
+                </p>
+              </div>
+            ) : null}
+
+            <div className="border-t border-white/10 bg-black/20 px-4 py-3">
                 <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-white/40">Try asking</p>
                 <div className="mb-3 flex flex-wrap gap-2">
                   {suggested.map((s) => (
@@ -462,13 +480,13 @@ export default function PropzAdvisor() {
                     }}
                     placeholder={inputPlaceholder}
                     className="min-h-11 flex-1 rounded-xl border border-white/15 bg-white/10 px-4 text-sm text-white placeholder:text-white/35 focus:outline-none focus:ring-2 focus:ring-primary/50"
-                    disabled={busy || !corpusReady}
+                    disabled={busy || !corpusReady || (isOnProjectPage && pageProjectLoading)}
                   />
                   <Button
                     type="button"
                     size="icon"
                     className="h-11 w-11 shrink-0 rounded-xl"
-                    disabled={busy || !input.trim() || !corpusReady}
+                    disabled={busy || !input.trim() || !corpusReady || (isOnProjectPage && pageProjectLoading)}
                     onClick={() => void runQuery(input)}
                   >
                     <Send className="h-4 w-4" />
@@ -493,14 +511,15 @@ export default function PropzAdvisor() {
                     size="sm"
                     className="rounded-full text-xs text-white/60 hover:bg-white/10 hover:text-white"
                     onClick={() =>
-                      setMessages([{ id: "welcome", role: "assistant", text: getWelcomeMessage(currentProject) }])
+                      setMessages([
+                        { id: "welcome", role: "assistant", text: getWelcomeMessage(currentProject, loggedIn) },
+                      ])
                     }
                   >
                     Clear thread
                   </Button>
                 </div>
               </div>
-            ) : null}
           </div>
         </div>
       ) : null}

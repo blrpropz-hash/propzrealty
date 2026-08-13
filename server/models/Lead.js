@@ -65,6 +65,37 @@ const leadSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
+    /** Detailed marketing attribution (e.g. "Home Floating - Custom Search") */
+    leadSource: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    pageUrl: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    pageType: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    projectId: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    projectName: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    deviceType: {
+      type: String,
+      default: '',
+      trim: true,
+    },
     source: {
       type: String,
       enum: SOURCE_ENUM,

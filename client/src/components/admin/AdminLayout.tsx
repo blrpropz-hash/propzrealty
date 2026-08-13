@@ -1,31 +1,17 @@
 import React from "react";
-import { useNavigate } from "react-router-dom";
 import AdminSidebar from "./AdminSidebar";
+import { useAdminSessionGuard } from "@/hooks/useAdminSessionGuard";
 
 interface AdminLayoutProps {
   children: React.ReactNode;
 }
 
 const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
-  const navigate = useNavigate();
+  const ready = useAdminSessionGuard();
 
-  React.useEffect(() => {
-    const isLoggedIn = localStorage.getItem("adminLoggedIn");
-    const rawUser = localStorage.getItem("user");
-    let user: { role?: string } | null = null;
-
-    if (rawUser) {
-      try {
-        user = JSON.parse(rawUser) as { role?: string } | null;
-      } catch {
-        localStorage.removeItem("user");
-      }
-    }
-
-    if (!isLoggedIn || user?.role !== "admin") {
-      navigate("/admin/login", { replace: true });
-    }
-  }, [navigate]);
+  if (!ready) {
+    return null;
+  }
 
   return (
     <div className="flex min-h-screen bg-mesh">

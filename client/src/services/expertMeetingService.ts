@@ -1,6 +1,7 @@
 import axios from "axios";
 import { apiClient } from "@/lib/apiClient";
 import { getRecaptchaToken } from "@/lib/recaptcha";
+import { isSiteUserLoggedIn } from "@/services/authService";
 
 const OTP_PROOF_STORAGE_KEY = "leadOtpProofToken";
 
@@ -17,25 +18,31 @@ export type ExpertMeetingPayload = {
   meetingDate?: string;
   meetingTime?: string;
   meetingLink?: string;
+  source?: string;
 };
 
 export async function createExpertMeeting(payload: ExpertMeetingPayload) {
   const otpProofToken = getOtpProofToken();
-  if (!otpProofToken) {
+  const loggedIn = isSiteUserLoggedIn();
+  if (!otpProofToken && !loggedIn) {
     throw new Error("OTP verification expired. Please verify again.");
   }
 
   try {
     const recaptchaToken = await getRecaptchaToken("expert_meeting");
+    const headers: Record<string, string> = {};
+    if (otpProofToken) headers["x-otp-proof-token"] = otpProofToken;
+    if (recaptchaToken) headers["x-recaptcha-token"] = recaptchaToken;
+
     const { data } = await apiClient.post(
       "/expert-meetings",
-      { ...payload, otpProofToken, recaptchaToken },
       {
-        headers: {
-          "x-otp-proof-token": otpProofToken,
-          ...(recaptchaToken ? { "x-recaptcha-token": recaptchaToken } : {}),
-        },
-      }
+        ...payload,
+        ...(otpProofToken ? { otpProofToken } : {}),
+        recaptchaToken,
+        dataConsent: true,
+      },
+      Object.keys(headers).length ? { headers } : undefined,
     );
     return data as { message?: string; data?: unknown };
   } catch (error) {

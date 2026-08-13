@@ -116,6 +116,12 @@ const extractFromBrochure = async (req, res, next) => {
       return next({ statusCode: 400, message: 'Brochure file is required', errors: [] });
     }
 
+    const { validateMulterFile, BROCHURE_KINDS } = require('../utils/fileContentValidation');
+    validateMulterFile(req.file, {
+      allowedKinds: BROCHURE_KINDS,
+      coerceMimeFromExtension: true,
+    });
+
     const { mimetype, buffer } = req.file;
     const base64 = buffer.toString('base64');
 
@@ -176,9 +182,10 @@ const extractFromBrochure = async (req, res, next) => {
     const raw = await response.json().catch(() => ({}));
 
     if (!response.ok) {
+      console.error('[brochure extract] Claude API error:', raw?.error?.message || response.status);
       return next({
-        statusCode: response.status || 502,
-        message: raw?.error?.message || 'Claude API request failed',
+        statusCode: 502,
+        message: 'Assistant request failed',
         errors: [],
       });
     }

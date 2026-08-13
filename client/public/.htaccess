@@ -1,5 +1,18 @@
 Options -Indexes +FollowSymLinks
 RewriteEngine On
+RewriteBase /
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SEO: Canonical host + no trailing slash (fixes GSC duplicate URLs)
+# ─────────────────────────────────────────────────────────────────────────────
+RewriteCond %{HTTP_HOST} ^www\.propzrealty\.in$ [NC]
+RewriteRule ^ https://propzrealty.in%{REQUEST_URI} [R=301,L]
+
+# Strip trailing slashes only for non-directories (avoids loop with DirectorySlash on prerender folders)
+RewriteCond %{REQUEST_URI} !^/$
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteCond %{REQUEST_URI} ^(.+)/+$
+RewriteRule ^ %1 [R=301,L]
 
 # ─────────────────────────────────────────────────────────────────────────────
 # SECURITY: Block sensitive file access
@@ -32,6 +45,29 @@ Header always set X-XSS-Protection "1; mode=block"
 
 # Referrer policy
 Header always set Referrer-Policy "strict-origin-when-cross-origin"
+
+# HSTS — force HTTPS (browsers only; requires valid SSL on propzrealty.in)
+Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" env=HTTPS
+
+# Restrict browser features not needed by the marketing site
+Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+
+# CSP — allow GTM, Meta Pixel, Firebase OTP, Google Fonts/Maps, Calendly, API images
+Header always set Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://connect.facebook.net https://www.google-analytics.com https://www.gstatic.com https://apis.google.com https://www.google.com https://www.recaptcha.net https://maps.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://api.propzrealty.in https://www.google-analytics.com https://*.google-analytics.com https://www.facebook.com https://graph.facebook.com https://*.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.google.com https://www.recaptcha.net https://maps.googleapis.com https://nominatim.openstreetmap.org; frame-src 'self' https://www.googletagmanager.com https://calendly.com https://www.google.com https://www.recaptcha.net https://recaptcha.google.com https://maps.google.com https://www.google.com/maps https://www.youtube.com https://www.youtube-nocookie.com"
+
+# SEO: HTTP robots directive for indexable pages (complements <meta name="robots">).
+# Login/compare/admin use SPA meta noindex and are not matched here.
+<IfModule mod_headers.c>
+  <If "%{REQUEST_URI} =~ m#^/projects/#">
+    Header set X-Robots-Tag "index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1"
+  </If>
+  <If "%{REQUEST_URI} =~ m#^/((new-apartments-in-bangalore|villas-in-bangalore)|[1-4]-bhk-(flats|apartments|villas)-in-)#">
+    Header set X-Robots-Tag "index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1"
+  </If>
+  <If "%{REQUEST_URI} =~ m#^/(about|why-propz|developers|blog|disclaimer|privacy-policy)(/|$)#">
+    Header set X-Robots-Tag "index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1"
+  </If>
+</IfModule>
 
 # ─────────────────────────────────────────────────────────────────────────────
 # PERFORMANCE: Compression & Caching
@@ -87,6 +123,7 @@ Header always set Referrer-Policy "strict-origin-when-cross-origin"
 #   partially support mod_proxy, which can cause 5xx/down behavior.
 #   Redirect safely to API sitemap instead.
 RewriteRule ^sitemap\.xml$ https://api.propzrealty.in/sitemap.xml [R=302,L,NE]
+RewriteRule ^llms\.txt$ https://api.propzrealty.in/llms.txt [R=302,L,NE]
 
 RewriteCond %{HTTP_USER_AGENT} "(WhatsApp|facebookexternalhit|Facebot|Twitterbot|LinkedInBot|Slackbot-LinkExpanding|Slackbot|Discordbot|TelegramBot|SkypeUriPreview|Pinterest|vkShare|Iframely|Embedly|redditbot|showyoubot|outbrain)" [NC]
 # Support both public project URL formats:
@@ -95,6 +132,14 @@ RewriteCond %{HTTP_USER_AGENT} "(WhatsApp|facebookexternalhit|Facebot|Twitterbot
 RewriteRule ^projects/[^/?#]+/([^/?#]+)/?$ https://api.propzrealty.in/og/projects/$1 [R=302,L,QSA]
 RewriteCond %{HTTP_USER_AGENT} "(WhatsApp|facebookexternalhit|Facebot|Twitterbot|LinkedInBot|Slackbot-LinkExpanding|Slackbot|Discordbot|TelegramBot|SkypeUriPreview|Pinterest|vkShare|Iframely|Embedly|redditbot|showyoubot|outbrain)" [NC]
 RewriteRule ^projects/([^/?#]+)/?$ https://api.propzrealty.in/og/projects/$1 [R=302,L,QSA]
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SEO landing pages: serve prerendered /{slug}/index.html (visible H1 + intro)
+# ─────────────────────────────────────────────────────────────────────────────
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteCond %{DOCUMENT_ROOT}/$1/index.html -f
+RewriteRule ^([a-z0-9][a-z0-9-]*)/?$ $1/index.html [L]
 
 # ─────────────────────────────────────────────────────────────────────────────
 # SPA: React Router fallback

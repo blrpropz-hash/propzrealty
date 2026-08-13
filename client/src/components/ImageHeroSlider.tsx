@@ -1,11 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import {
-  Carousel,
-  CarouselApi,
-  CarouselContent,
-  CarouselItem,
-} from "@/components/ui/carousel";
+import { cn } from "@/lib/utils";
 
 type HeroSlide = {
   image: string;
@@ -16,108 +11,109 @@ type ImageHeroSliderProps = {
   slides: HeroSlide[];
   children?: ReactNode;
   autoPlayMs?: number;
+  className?: string;
 };
 
+/** Fixed px height — never vh — so mobile URL-bar / font / image load cannot resize the hero. */
+const HERO_FRAME =
+  "relative isolate h-[520px] w-full overflow-hidden bg-[#1a1210] md:h-[640px]";
+
+/**
+ * Background-only image rotator. Copy sits in a separate absolute overlay so
+ * Embla / image decode / font metrics never change layout size.
+ */
 export default function ImageHeroSlider({
   slides,
   children,
   autoPlayMs = 4500,
+  className,
 }: ImageHeroSliderProps) {
-  const [api, setApi] = useState<CarouselApi>();
   const [current, setCurrent] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
+  const count = slides.length;
 
   useEffect(() => {
-    if (!api) {
-      return;
-    }
-
-    const onSelect = () => setCurrent(api.selectedScrollSnap());
-
-    onSelect();
-    api.on("select", onSelect);
-    api.on("reInit", onSelect);
-
-    return () => {
-      api.off("select", onSelect);
-      api.off("reInit", onSelect);
-    };
-  }, [api]);
-
-  useEffect(() => {
-    if (!api || slides.length <= 1 || isPaused) {
-      return;
-    }
-
+    if (count <= 1 || isPaused || autoPlayMs <= 0) return;
     const timer = window.setInterval(() => {
-      api.scrollNext();
+      setCurrent((i) => (i + 1) % count);
     }, autoPlayMs);
-
     return () => window.clearInterval(timer);
-  }, [api, autoPlayMs, isPaused, slides.length]);
+  }, [autoPlayMs, count, isPaused]);
+
+  if (!count) return null;
+
+  const go = (next: number) => {
+    setCurrent(((next % count) + count) % count);
+  };
 
   return (
     <section
-      className="relative h-[70vh] min-h-[500px]"
+      className={cn(HERO_FRAME, className)}
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
     >
-      <Carousel setApi={setApi} opts={{ loop: true }} className="h-full">
-        <CarouselContent className="h-full">
-          {slides.map((slide) => (
-            <CarouselItem key={slide.image} className="h-[70vh] min-h-[500px] pl-0">
-              <div className="relative h-full w-full">
-                <img
-                  src={slide.image}
-                  alt={slide.alt}
-                  className="h-full w-full object-cover"
-                  loading="eager"
-                />
-                <div className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/55 to-black/35" />
-              </div>
-            </CarouselItem>
-          ))}
-        </CarouselContent>
-      </Carousel>
+      {slides.map((slide, index) => (
+        <div
+          key={`${slide.image}-${index}`}
+          className={cn(
+            "absolute inset-0 transition-opacity duration-700 ease-out",
+            index === current ? "opacity-100" : "opacity-0",
+          )}
+          aria-hidden={index !== current}
+        >
+          <img
+            src={slide.image}
+            alt={slide.alt}
+            width={1920}
+            height={1080}
+            decoding={index === 0 ? "sync" : "async"}
+            fetchPriority={index === 0 ? "high" : "low"}
+            draggable={false}
+            className="absolute inset-0 h-full w-full object-cover"
+          />
+          <div className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/55 to-black/35" />
+        </div>
+      ))}
 
-      {slides.length > 1 ? (
+      {count > 1 ? (
         <>
           <button
             type="button"
             aria-label="Previous slide"
-            onClick={() => api?.scrollPrev()}
-            className="absolute left-4 top-1/2 z-10 -translate-y-1/2 rounded-full border border-white/40 bg-black/25 p-2 text-white backdrop-blur-sm transition hover:bg-black/40"
+            onClick={() => go(current - 1)}
+            className="absolute left-4 top-1/2 z-20 -translate-y-1/2 rounded-full border border-white/40 bg-black/25 p-2 text-white backdrop-blur-sm transition hover:bg-black/40"
           >
             <ChevronLeft className="h-5 w-5" />
           </button>
           <button
             type="button"
             aria-label="Next slide"
-            onClick={() => api?.scrollNext()}
-            className="absolute right-4 top-1/2 z-10 -translate-y-1/2 rounded-full border border-white/40 bg-black/25 p-2 text-white backdrop-blur-sm transition hover:bg-black/40"
+            onClick={() => go(current + 1)}
+            className="absolute right-4 top-1/2 z-20 -translate-y-1/2 rounded-full border border-white/40 bg-black/25 p-2 text-white backdrop-blur-sm transition hover:bg-black/40"
           >
             <ChevronRight className="h-5 w-5" />
           </button>
         </>
       ) : null}
 
-      <div className="pointer-events-none absolute inset-0">
-        <div className="container flex h-full items-center">
-          <div className="pointer-events-auto max-w-4xl text-white">{children}</div>
+      <div className="pointer-events-none absolute inset-0 z-10">
+        <div className="mx-auto flex h-full max-w-7xl items-center px-4 sm:px-6 lg:px-8">
+          <div className="pointer-events-auto w-full max-w-3xl text-white">{children}</div>
         </div>
       </div>
 
-      {slides.length > 1 ? (
-        <div className="absolute bottom-7 left-1/2 flex -translate-x-1/2 gap-2">
+      {count > 1 ? (
+        <div className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 gap-2">
           {slides.map((slide, index) => (
             <button
-              key={`${slide.image}-${index}`}
+              key={`${slide.image}-dot-${index}`}
               type="button"
               aria-label={`Go to slide ${index + 1}`}
-              onClick={() => api?.scrollTo(index)}
-              className={`h-2.5 w-2.5 rounded-full transition ${
-                current === index ? "bg-white" : "bg-white/45 hover:bg-white/70"
-              }`}
+              onClick={() => setCurrent(index)}
+              className={cn(
+                "h-2.5 w-2.5 rounded-full transition",
+                current === index ? "bg-white" : "bg-white/45 hover:bg-white/70",
+              )}
             />
           ))}
         </div>

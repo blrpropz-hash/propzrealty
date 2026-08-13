@@ -15,7 +15,7 @@ export function formatMarketingContinueError(error: unknown, bypassOtp: boolean)
         ? "Could not reach the API. Start the backend (cd server && npm start), keep the dev site on the same host as Vite (so /api is proxied), then try again."
         : "Could not reach the API. Check that the server is running and try again.";
     }
-    if (m === "Server Error" || m === "Internal server error") {
+    if (m === "Server Error" || m === "Internal server error" || m === "Something went wrong. Please try again.") {
       return bypassOtp
         ? "Saving the lead failed on the server. Restart the API (cd server && npm start) so the latest code is loaded, confirm MongoDB is running, then try again."
         : m;

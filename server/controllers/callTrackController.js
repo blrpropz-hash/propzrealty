@@ -1,4 +1,5 @@
 const CallTrack = require('../models/CallTrack');
+const { getClientIp } = require('../utils/activityLogger');
 
 const parseClientTime = (time) => {
   if (!time) return undefined;
@@ -26,6 +27,7 @@ exports.recordTrackCall = async (req, res) => {
       pageUrl: String(pageUrl || '').slice(0, 2000),
       userAgent: String(userAgent || '').slice(0, 2000),
       phone: safePhone,
+      ipAddress: getClientIp(req),
     });
 
     return res.status(204).end();

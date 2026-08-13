@@ -2,15 +2,12 @@ const UserActivity = require('../models/UserActivity');
 
 const getClientIp = (req) => {
   if (!req) return '';
-  const xff = req.headers && req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.trim()) {
-    return xff.split(',')[0].trim();
-  }
-  const xrip = req.headers && req.headers['x-real-ip'];
-  if (typeof xrip === 'string' && xrip.trim()) {
-    return xrip.trim();
-  }
-  return String(req.ip || req.socket?.remoteAddress || '').trim();
+  // Prefer Express `req.ip`, which respects `app.set('trust proxy', …)`.
+  // Do NOT prefer raw X-Forwarded-For / X-Real-IP from the client — those are spoofable
+  // unless the reverse-proxy hop count is configured via TRUST_PROXY.
+  const fromExpress = String(req.ip || '').trim();
+  if (fromExpress) return fromExpress;
+  return String(req.socket?.remoteAddress || '').trim();
 };
 
 const sanitizeSessionId = (value) => String(value || '').trim().slice(0, 120);

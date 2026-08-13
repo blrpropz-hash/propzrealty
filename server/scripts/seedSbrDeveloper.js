@@ -5,7 +5,7 @@
  * Usage: npm run seed:sbr
  * Env (optional):
  *   SBR_DEVELOPER_NAME  default "SBR" (company: SBR GROUPS)
- *   SBR_DEVELOPER_PHONE default "9113026390"
+ *   SBR_DEVELOPER_PHONE default "8951615151"
  */
 require('../config/loadEnv');
 
@@ -19,7 +19,7 @@ async function main() {
   await connectDB();
 
   const name = String(process.env.SBR_DEVELOPER_NAME || 'SBR').trim();
-  const phone = normalizePhone(process.env.SBR_DEVELOPER_PHONE || '9113026390');
+  const phone = normalizePhone(process.env.SBR_DEVELOPER_PHONE || '8951615151');
 
   if (!/^\d{10}$/.test(phone)) {
     throw new Error('SBR_DEVELOPER_PHONE must normalize to exactly 10 digits');

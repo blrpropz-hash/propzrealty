@@ -3,6 +3,7 @@ import { MapPin, Building2, Heart, GitCompareArrows, ArrowRight } from "lucide-r
 import type { Project } from "@/services/projectService";
 import { processImageSrc } from "@/lib/imageUtils";
 import { getProjectUrl } from "@/lib/projectUrl";
+import { getProjectPublicName } from "@/lib/projectDetailSections";
 
 const STATUS_STYLES: Record<string, { dot: string; text: string; bg: string }> = {
   "Ready to Move": { dot: "bg-emerald-500", text: "text-emerald-700", bg: "bg-emerald-50 border-emerald-200/70" },
@@ -31,6 +32,7 @@ export default function FeaturedListingCard({
 }: FeaturedListingCardProps) {
   const status = STATUS_STYLES[project.status] ?? STATUS_STYLES["Upcoming"];
   const projectId = String(project.id || project._id || "");
+  const cardName = getProjectPublicName(project);
 
   return (
     <article
@@ -41,9 +43,10 @@ export default function FeaturedListingCard({
         <div className="relative aspect-[16/10] overflow-hidden">
           <img
             src={processImageSrc(project.image)}
-            alt={project.imageAlt || project.name}
-            className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
+            alt={project.imageAlt || cardName}
+            className="h-full w-full object-cover object-center"
             loading="lazy"
+            decoding="async"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-transparent" />
           <span className="absolute right-3 top-3 rounded-full bg-black/35 px-2.5 py-1 text-[11px] font-semibold capitalize text-white backdrop-blur-sm">
@@ -73,7 +76,7 @@ export default function FeaturedListingCard({
             </span>
             <p className="truncate text-[11px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">{project.developer}</p>
           </div>
-          <h3 className="mt-3 line-clamp-1 font-display text-lg font-bold leading-tight text-foreground">{project.name}</h3>
+          <h3 className="mt-3 line-clamp-1 font-display text-lg font-bold leading-tight text-foreground">{cardName}</h3>
           <div className="mt-2.5 flex items-center gap-3 text-[13px] text-muted-foreground">
             <span className="flex min-w-0 items-center gap-1.5">
               <MapPin className="h-3.5 w-3.5 shrink-0 text-primary/70" />
@@ -87,10 +90,13 @@ export default function FeaturedListingCard({
           <div className="my-4 border-t border-border/40" />
           <div className="flex items-end justify-between">
             <div>
-              <p className="text-[11px] uppercase tracking-[0.08em] text-muted-foreground">Starting from</p>
-              <p className="mt-0.5 font-display text-xl font-bold text-primary">{project.priceRange}</p>
+              <p className="text-[11px] uppercase tracking-[0.08em] text-muted-foreground">
+                Configuration
+              </p>
+              <p className="mt-0.5 font-display text-xl font-bold text-primary">
+                {project.sizes || project.type || "View details"}
+              </p>
             </div>
-            <span className="rounded-full bg-muted px-3 py-1 text-[12px] font-medium text-muted-foreground">{project.pricePerSqft}</span>
           </div>
         </div>
       </Link>

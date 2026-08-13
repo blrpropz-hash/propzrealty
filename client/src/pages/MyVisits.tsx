@@ -15,15 +15,8 @@ export default function MyVisits() {
       title: "My Site Visits | Propz Realty",
       description: "Track your scheduled and completed site visits in one place.",
       canonicalUrl: "https://propzrealty.in/my-visits",
+      robots: "noindex, nofollow",
     });
-
-    let robots = document.head.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
-    if (!robots) {
-      robots = document.createElement("meta");
-      robots.name = "robots";
-      document.head.appendChild(robots);
-    }
-    robots.content = "noindex, nofollow";
   }, []);
 
   useEffect(() => {
@@ -41,9 +34,9 @@ export default function MyVisits() {
 
   if (!isLoggedIn) {
     return (
-      <AppPageShell className="pt-16">
+      <AppPageShell variant="plain" className="pt-16">
         <main className="container py-20 text-center">
-          <div className="glass-panel mx-auto max-w-lg px-8 py-10 animate-scale-in">
+          <div className="surface-flat mx-auto max-w-lg px-8 py-10">
             <h1 className="mb-4 font-display text-2xl font-bold text-foreground">My Site Visits</h1>
             <p className="mx-auto mb-8 max-w-md text-muted-foreground font-body">
               Please log in to view your booked site visits.
@@ -70,7 +63,7 @@ export default function MyVisits() {
   }
 
   return (
-    <AppPageShell className="flex flex-col">
+    <AppPageShell variant="plain" className="flex flex-col">
       <main className="container flex-1 py-8 pb-28 md:py-12 md:pb-12">
         <SiteVisitsMap />
       </main>

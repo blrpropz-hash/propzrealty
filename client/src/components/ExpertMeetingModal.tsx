@@ -3,13 +3,22 @@ import { createPortal } from "react-dom";
 import { CalendarDays, CheckCircle2, Loader2, Phone, ShieldCheck, User, X } from "lucide-react";
 import { requestOtp, verifyOtp } from "@/services/otpService";
 import { createExpertMeeting } from "@/services/expertMeetingService";
+import { trackScheduleSuccess } from "@/lib/metaEvents";
 import { getAuthChangeEventName, getStoredUser, isSiteUserLoggedIn } from "@/services/authService";
+import { DataConsentField, validateDataConsent } from "@/components/marketing/DataConsentField";
+import {
+  MODAL_PORTAL_BODY,
+  MODAL_PORTAL_PANEL_WIDE,
+  MODAL_PORTAL_ROOT,
+} from "@/lib/modalLayout";
 
 type Step = "details" | "otp" | "schedule" | "success";
 
 type Props = {
   open: boolean;
   onClose: () => void;
+  /** Attribution source saved with the expert meeting */
+  source?: string;
 };
 
 type CalendlyScheduledPayload = {
@@ -62,7 +71,11 @@ const loadCalendlyScript = async () => {
   });
 };
 
-export default function ExpertMeetingModal({ open, onClose }: Props) {
+export default function ExpertMeetingModal({
+  open,
+  onClose,
+  source = "Website - Expert CTA",
+}: Props) {
   const [step, setStep] = useState<Step>("details");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -73,6 +86,7 @@ export default function ExpertMeetingModal({ open, onClose }: Props) {
   const [resendCountdown, setResendCountdown] = useState(0);
   const [bookingInfo, setBookingInfo] = useState<{ date?: string; time?: string }>({});
   const [isLoggedInUser, setIsLoggedInUser] = useState(false);
+  const [dataConsent, setDataConsent] = useState(false);
   const calendlyContainerRef = useRef<HTMLDivElement | null>(null);
   const resendIntervalRef = useRef<number | null>(null);
   const hasInitializedCalendlyRef = useRef(false);
@@ -167,6 +181,11 @@ export default function ExpertMeetingModal({ open, onClose }: Props) {
     }
     if (!/^\d{10}$/.test(normalizedPhone)) {
       setError("Phone number must be exactly 10 digits.");
+      return;
+    }
+    const consentErrors: Record<string, string> = {};
+    if (!validateDataConsent(dataConsent, consentErrors)) {
+      setError(consentErrors.consent || "Please accept the privacy notice to continue.");
       return;
     }
 
@@ -268,12 +287,20 @@ export default function ExpertMeetingModal({ open, onClose }: Props) {
           calendlyEventUri: eventUri,
           meetingDate: fallbackSlot?.date,
           meetingTime: fallbackSlot?.time,
+          source,
         });
 
         const data = (response?.data || {}) as { meetingDate?: string; meetingTime?: string };
         setBookingInfo({
           date: data.meetingDate,
           time: data.meetingTime,
+        });
+        trackScheduleSuccess({
+          visitType: "expert_meeting",
+          visitDate: data.meetingDate,
+          visitTime: data.meetingTime,
+          phone: finalPhone,
+          name: finalName,
         });
         setStep("success");
       } catch (err) {
@@ -290,10 +317,10 @@ export default function ExpertMeetingModal({ open, onClose }: Props) {
   if (!open || typeof document === "undefined") return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[80] flex items-center justify-center p-3 sm:p-4">
+    <div className={`${MODAL_PORTAL_ROOT} z-[80]`}>
       <div className="absolute inset-0 bg-black/55 backdrop-blur-[2px]" onClick={onClose} />
-      <div className="relative w-full max-w-2xl overflow-hidden rounded-2xl border border-border bg-card shadow-2xl">
-        <div className="flex items-center justify-between border-b px-4 py-3 sm:px-5">
+      <div className={`liquid-glass-panel ${MODAL_PORTAL_PANEL_WIDE}`}>
+        <div className="flex shrink-0 items-center justify-between border-b px-4 py-3 sm:px-5">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.2em] text-primary">Expert Consultation</p>
             <h3 className="text-base font-semibold text-foreground sm:text-lg">
@@ -310,7 +337,7 @@ export default function ExpertMeetingModal({ open, onClose }: Props) {
           </button>
         </div>
 
-        <div className="max-h-[90vh] space-y-4 overflow-y-auto p-4 sm:p-5">
+        <div className={`${MODAL_PORTAL_BODY} space-y-4`}>
           {step === "details" && (
             <div className="space-y-3">
               <div className="rounded-xl border border-primary/20 bg-primary/5 p-3 text-sm text-foreground">
@@ -340,6 +367,11 @@ export default function ExpertMeetingModal({ open, onClose }: Props) {
                   className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm outline-none ring-primary/20 transition focus:ring-2"
                 />
               </label>
+              <DataConsentField
+                id="expert-meeting-consent"
+                checked={dataConsent}
+                onCheckedChange={setDataConsent}
+              />
               <button
                 type="button"
                 onClick={onRequestOtp}

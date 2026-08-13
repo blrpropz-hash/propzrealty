@@ -5,7 +5,15 @@ import { submitLead } from "@/services/leadService";
 import { isOtpBypassEnabled } from "@/lib/featureFlags";
 import { formatMarketingContinueError } from "@/lib/marketingFormErrors";
 import { trackCta } from "@/lib/ctaTracker";
+import type { MetaProjectContext } from "@/lib/metaPixel";
 import { getStoredUser, getAuthChangeEventName, isSiteUserLoggedIn } from "@/services/authService";
+import { DataConsentField, validateDataConsent } from "@/components/marketing/DataConsentField";
+import {
+  MODAL_PORTAL_BODY,
+  MODAL_PORTAL_HEADER,
+  MODAL_PORTAL_PANEL,
+  MODAL_PORTAL_ROOT,
+} from "@/lib/modalLayout";
 
 type Step = "form" | "otp";
 
@@ -17,6 +25,14 @@ type WhatsAppLeadGateProps = {
   whatsappUrl: string;
   projectInterested?: string;
   location?: string;
+  /** Rich project context for Meta Lead custom_data */
+  project?: MetaProjectContext;
+  /** Fired after lead is saved successfully (before WhatsApp opens). */
+  onLeadSuccess?: () => void;
+  leadSource?: string;
+  pageType?: string;
+  projectId?: string;
+  projectName?: string;
 };
 
 export default function WhatsAppLeadGate({
@@ -25,6 +41,12 @@ export default function WhatsAppLeadGate({
   whatsappUrl,
   projectInterested = "WhyPropz WhatsApp CTA",
   location = "WhyPropz",
+  project,
+  onLeadSuccess,
+  leadSource,
+  pageType,
+  projectId,
+  projectName,
 }: WhatsAppLeadGateProps) {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -36,6 +58,14 @@ export default function WhatsAppLeadGate({
   const [resendCountdown, setResendCountdown] = useState(0);
   const resendTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [skipOtpForLoggedInCustomer, setSkipOtpForLoggedInCustomer] = useState(false);
+  const [dataConsent, setDataConsent] = useState(false);
+
+  const leadAttrs = {
+    leadSource,
+    pageType,
+    projectId,
+    projectName,
+  };
 
   // Sync auth state
   useEffect(() => {
@@ -66,16 +96,23 @@ export default function WhatsAppLeadGate({
     const userName = user.name;
     const userPhone = user.phone.replace(/\D/g, "").slice(0, 10);
 
-    submitLead({
-      name: userName,
-      phone: userPhone,
-      source: "WhatsApp",
-      projectInterested,
-      location,
-    }).catch(() => {});
-
-    window.open(whatsappUrl, "_blank", "noopener,noreferrer");
-    onClose();
+    void submitLead(
+      {
+        name: userName,
+        phone: userPhone,
+        source: "WhatsApp",
+        projectInterested,
+        location,
+        ...leadAttrs,
+      },
+      { contactMethod: "whatsapp", project },
+    )
+      .then(() => {
+        onLeadSuccess?.();
+        window.open(whatsappUrl, "_blank", "noopener,noreferrer");
+        onClose();
+      })
+      .catch(() => {});
   }, [isOpen, skipOtpForLoggedInCustomer]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const startResendCountdown = () => {
@@ -111,6 +148,7 @@ export default function WhatsAppLeadGate({
     setLoading(false);
     setErrors({});
     setResendCountdown(0);
+    setDataConsent(false);
     if (resendTimerRef.current) clearInterval(resendTimerRef.current);
     onClose();
   };
@@ -126,6 +164,8 @@ export default function WhatsAppLeadGate({
       nextErrors.phone = "Phone number must be exactly 10 digits";
     }
 
+    if (!skipOtpForLoggedInCustomer) validateDataConsent(dataConsent, nextErrors);
+
     setErrors(nextErrors);
     return Object.keys(nextErrors).length === 0;
   };
@@ -140,13 +180,18 @@ export default function WhatsAppLeadGate({
     try {
       // Already logged in — skip OTP entirely
       if (skipOtpForLoggedInCustomer || isOtpBypassEnabled()) {
-        await submitLead({
-          name: name.trim(),
-          phone,
-          source: "WhatsApp",
-          projectInterested,
-          location,
-        });
+        await submitLead(
+          {
+            name: name.trim(),
+            phone,
+            source: "WhatsApp",
+            projectInterested,
+            location,
+            ...leadAttrs,
+          },
+          { contactMethod: "whatsapp", project },
+        );
+        onLeadSuccess?.();
         window.open(whatsappUrl, "_blank", "noopener,noreferrer");
         resetAndClose();
         return;
@@ -190,14 +235,19 @@ export default function WhatsAppLeadGate({
     }
 
     try {
-      await submitLead({
-        name: name.trim(),
-        phone,
-        source: "WhatsApp",
-        projectInterested,
-        location,
-      });
+      await submitLead(
+        {
+          name: name.trim(),
+          phone,
+          source: "WhatsApp",
+          projectInterested,
+          location,
+          ...leadAttrs,
+        },
+        { contactMethod: "whatsapp", project },
+      );
       trackCta({ ctaType: "whatsapp", project: projectInterested, phone });
+      onLeadSuccess?.();
       window.open(whatsappUrl, "_blank", "noopener,noreferrer");
       resetAndClose();
     } catch (leadErr) {
@@ -209,11 +259,11 @@ export default function WhatsAppLeadGate({
   };
 
   return (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center p-4">
+    <div className={`${MODAL_PORTAL_ROOT} z-[120]`}>
       <div className="absolute inset-0 bg-foreground/60 backdrop-blur-sm" onClick={resetAndClose} />
 
-      <div className="relative w-full max-w-md rounded-2xl border bg-card shadow-2xl">
-        <div className="flex items-center justify-between border-b px-5 py-4">
+      <div className={`liquid-glass-panel ${MODAL_PORTAL_PANEL}`}>
+        <div className={MODAL_PORTAL_HEADER}>
           <div>
             <h3 className="text-lg font-bold">Continue to WhatsApp</h3>
             <p className="mt-0.5 text-sm text-muted-foreground">
@@ -230,7 +280,7 @@ export default function WhatsAppLeadGate({
           </button>
         </div>
 
-        <div className="p-5">
+        <div className={MODAL_PORTAL_BODY}>
           {step === "form" ? (
             <form onSubmit={handleRequestOtp} className="space-y-4">
               {errors.form && (
@@ -268,6 +318,13 @@ export default function WhatsAppLeadGate({
                 </div>
                 {errors.phone && <p className="mt-1 text-xs text-destructive">{errors.phone}</p>}
               </div>
+
+              <DataConsentField
+                id="whatsapp-lead-consent"
+                checked={dataConsent}
+                onCheckedChange={setDataConsent}
+                error={errors.consent}
+              />
 
               <button
                 type="submit"

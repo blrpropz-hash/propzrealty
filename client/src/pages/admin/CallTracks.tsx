@@ -16,6 +16,7 @@ type CallTrackRow = {
   pageUrl?: string;
   userAgent?: string;
   phone?: string;
+  ipAddress?: string;
   createdAt?: string;
 };
 
@@ -198,6 +199,7 @@ const CallTracks: React.FC = () => {
                   <th className="whitespace-nowrap px-4 py-3 font-semibold">Type</th>
                   <th className="whitespace-nowrap px-4 py-3 font-semibold">Project</th>
                   <th className="whitespace-nowrap px-4 py-3 font-semibold">Page</th>
+                  <th className="whitespace-nowrap px-4 py-3 font-semibold">IP</th>
                   <th className="whitespace-nowrap px-4 py-3 font-semibold">When</th>
                   <th className="whitespace-nowrap px-4 py-3 font-semibold">Phone</th>
                 </tr>
@@ -217,6 +219,9 @@ const CallTracks: React.FC = () => {
                           {row.pageUrl.replace(/^https?:\/\/[^/]+/, "")}
                         </a>
                       ) : "—"}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-muted-foreground">
+                      {row.ipAddress || "—"}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">{formatWhen(row.createdAt)}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-sm">{row.phone || <span className="text-muted-foreground">Guest</span>}</td>

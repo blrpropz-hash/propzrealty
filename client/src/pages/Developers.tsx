@@ -5,7 +5,7 @@ import { SiteFooter } from "@/components/layout/SiteFooter";
 import BottomNav from "@/components/BottomNav";
 import { Input } from "@/components/ui/input";
 import { getProjects } from "@/services/projectService";
-import { buildDeveloperSummaries, type DeveloperSummary } from "@/lib/developerDirectory";
+import { buildDeveloperSummaries, isLodhaDeveloper, type DeveloperSummary } from "@/lib/developerDirectory";
 import { applySeo } from "@/lib/seo";
 
 export default function Developers() {
@@ -177,19 +177,27 @@ export default function Developers() {
                 to={`/developers/${d.slug}`}
                 className="group overflow-hidden rounded-2xl border border-border/50 bg-card shadow-card transition-all duration-300 hover:-translate-y-1.5 hover:border-primary/20 hover:shadow-card-hover"
               >
-                <div className="relative aspect-[16/10] overflow-hidden">
+                <div className={`relative aspect-[16/10] overflow-hidden ${isLodhaDeveloper(d.name) ? "bg-white" : ""}`}>
                   {d.coverImage ? (
                     <img
                       src={d.coverImage}
                       alt=""
-                      className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                      className={
+                        isLodhaDeveloper(d.name)
+                          ? "h-full w-full object-contain object-center p-5"
+                          : "h-full w-full object-cover object-center"
+                      }
                     />
                   ) : (
                     <div className="flex h-full items-center justify-center bg-gradient-to-br from-primary/10 via-primary/5 to-transparent">
                       <Building2 className="h-12 w-12 text-primary/25" />
                     </div>
                   )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent" />
+                  {!isLodhaDeveloper(d.name) ? (
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent" />
+                  ) : (
+                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/55 to-transparent pt-10" />
+                  )}
                   <div className="absolute bottom-3 left-4 right-4">
                     <span className="line-clamp-2 text-base font-bold text-white">{d.name}</span>
                   </div>

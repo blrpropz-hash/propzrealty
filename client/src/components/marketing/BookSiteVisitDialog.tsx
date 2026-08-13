@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { createPublicLead } from "@/services/publicLeadService";
 import { toast } from "sonner";
+import { DataConsentField, validateDataConsent } from "@/components/marketing/DataConsentField";
 
 type BookSiteVisitDialogProps = {
   /** Optional project name to pre-fill interest */
@@ -31,6 +32,7 @@ export default function BookSiteVisitDialog({ projectName = "", triggerClassName
   const [project, setProject] = useState(projectName);
   const [visitWindow, setVisitWindow] = useState("");
   const [honeypot, setHoneypot] = useState("");
+  const [dataConsent, setDataConsent] = useState(false);
 
   const reset = () => {
     setName("");
@@ -39,17 +41,23 @@ export default function BookSiteVisitDialog({ projectName = "", triggerClassName
     setProject(projectName);
     setVisitWindow("");
     setHoneypot("");
+    setDataConsent(false);
   };
 
   const submit = async () => {
     const n = name.trim();
     const digits = phone.replace(/\D/g, "").slice(-10);
+    const fieldErrors: Record<string, string> = {};
     if (!n) {
       toast.error("Name is required.");
       return;
     }
     if (digits.length !== 10) {
       toast.error("Enter a valid 10-digit mobile number.");
+      return;
+    }
+    if (!validateDataConsent(dataConsent, fieldErrors)) {
+      toast.error(fieldErrors.consent || "Please accept the privacy notice to continue.");
       return;
     }
 
@@ -98,13 +106,13 @@ export default function BookSiteVisitDialog({ projectName = "", triggerClassName
         <Button
           type="button"
           size="lg"
-          className={triggerClassName ?? "rounded-2xl bg-[hsl(4_98%_22%)] text-[hsl(39_51%_91%)] hover:bg-[hsl(4_98%_18%)]"}
+          className={triggerClassName ?? "rounded-2xl bg-primary text-primary-foreground hover:bg-primary/90"}
         >
           <CalendarRange className="mr-2 h-5 w-5" />
           Book a site visit
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[min(90vh,560px)] overflow-y-auto rounded-2xl sm:max-w-md">
+      <DialogContent className="liquid-glass-panel max-h-[min(90vh,560px)] overflow-y-auto border-0 sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="font-display text-xl">Book a site visit</DialogTitle>
           <DialogDescription>
@@ -171,6 +179,11 @@ export default function BookSiteVisitDialog({ projectName = "", triggerClassName
               className="resize-y rounded-xl"
             />
           </div>
+          <DataConsentField
+            id="site-visit-dialog-consent"
+            checked={dataConsent}
+            onCheckedChange={setDataConsent}
+          />
         </div>
 
         <DialogFooter className="gap-2 sm:gap-0">
